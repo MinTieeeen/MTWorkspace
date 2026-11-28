@@ -377,7 +377,8 @@ export function ConnectionsCenter() {
 
   const google = data.connections.filter((c) => c.provider === "GOOGLE");
   const mybk = data.connections.find((c) => c.provider === "MYBK")!;
-  const thesis = data.connections.find((c) => c.provider === "PROJECT_CSE")!;
+  // Chỉ có khi người dùng được dùng tính năng Đồ án
+  const thesis = data.connections.find((c) => c.provider === "PROJECT_CSE");
 
   const logout = async () => {
     const res = await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
@@ -421,10 +422,13 @@ export function ConnectionsCenter() {
           )}
         </Section>
 
-        <Section title="Dịch vụ của trường" hint="Dữ liệu học tập và đồ án từ các hệ thống của HCMUT.">
+        <Section
+          title="Dịch vụ của trường"
+          hint={thesis ? "Dữ liệu học tập và đồ án từ các hệ thống của HCMUT." : "Dữ liệu học tập từ hệ thống của HCMUT."}
+        >
           <div className="space-y-2">
             <MyBkCard c={mybk} onOpen={() => setMybkOpen(true)} />
-            <ThesisCard c={thesis} />
+            {thesis && <ThesisCard c={thesis} />}
           </div>
         </Section>
 

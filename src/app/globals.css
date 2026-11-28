@@ -542,3 +542,22 @@
 @media (prefers-reduced-motion: reduce) {
   .mt-page-down, .mt-page-up, .mt-title-in { animation-name: mtFadeIn; }
 }
+
+/* ===== Trang 404: chấm mốc chạy quanh số 0, vòng nét đứt xoay chậm ===== */
+@keyframes nf-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.nf-orbit {
+  animation: nf-orbit 6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+.nf-spin-slow {
+  animation: nf-orbit 40s linear infinite reverse;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nf-orbit,
+  .nf-spin-slow {
+    animation: none;
+  }
+}

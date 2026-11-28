@@ -13,6 +13,7 @@ import {
   User,
 } from "lucide-react";
 import { SetupChecklist, useSetupProgress } from "@/components/dashboard/setup-checklist";
+import { useFeatures } from "@/components/connections/connections-provider";
 import { ThesisMeetingReminder } from "@/components/dashboard/thesis-meeting-reminder";
 import { GmailInboxWidget } from "@/components/dashboard/gmail-inbox-widget";
 import { MyBkConnectModal } from "@/components/mybk/mybk-connect-modal";
@@ -132,6 +133,7 @@ export default function HomePage() {
   const [connectOpen, setConnectOpen] = useState(false);
   const openMyBk = useCallback(() => setConnectOpen(true), []);
   const setup = useSetupProgress(openMyBk);
+  const features = useFeatures();
   const [now, setNow] = useState<number | null>(null);
 
   useEffect(() => {
@@ -251,7 +253,7 @@ export default function HomePage() {
               </Button>
             </Card>
             )}
-            <ThesisMeetingReminder />
+            {features.thesis && <ThesisMeetingReminder />}
           </div>
         </div>
       ) : (
@@ -495,7 +497,7 @@ export default function HomePage() {
             )}
           </Card>
 
-          <ThesisMeetingReminder />
+          {features.thesis && <ThesisMeetingReminder />}
 
           <GmailInboxWidget />
         </div>

@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { canUseThesis } from "@/lib/features/eligibility";
 import { cseGet, getCseSession } from "./cse-client";
 import { ThesisError, classifyThesisError } from "./errors";
 import {
@@ -40,6 +41,9 @@ export async function syncThesis(
   userId: string,
   opts: { force?: boolean } = {}
 ): Promise<SyncResult> {
+  // Hệ thống đồ án chỉ dành cho sinh viên Khoa KH&KT Máy tính: không gọi tới cho người khác
+  if (!(await canUseThesis(userId))) return { skipped: true, changed: false };
+
   const now = Date.now();
   const conn = await prisma.projectCseConnection.upsert({
     where: { userId },

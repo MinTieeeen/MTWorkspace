@@ -47,6 +47,8 @@ export interface ConnectionsPayload {
   /** Trạng thái xấu nhất (để hiện chấm trên avatar) */
   overall: ConnState | "OK";
   isGoogleConfigured: boolean;
+  /** Tính năng người dùng được dùng (không kèm lý do) */
+  features: { thesis: boolean };
 }
 
 /** Thứ tự nghiêm trọng (cao hơn = cần chú ý hơn) */

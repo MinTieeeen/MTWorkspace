@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserId } from "@/lib/google-auth";
+import { canUseThesis } from "@/lib/features/eligibility";
+import { featureNotFound } from "@/lib/thesis/route-helpers";
 import { thesisErrorResponse, unauthorizedResponse } from "@/lib/thesis/errors";
 import { getThesisOverview } from "@/lib/thesis/overview";
 import { findHcmutAccount, syncThesis } from "@/lib/thesis/sync";
@@ -16,6 +18,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: NextRequest) {
   const userId = await getSessionUserId();
   if (!userId) return unauthorizedResponse();
+  if (!(await canUseThesis(userId))) return featureNotFound();
 
   const revalidate = request.nextUrl.searchParams.get("revalidate") === "1";
   const force = request.nextUrl.searchParams.get("force") === "1";

@@ -1,5 +1,7 @@
 # Kế hoạch Phân hệ Đồ án chuyên ngành (`/thesis`)
 
+> **Điều kiện sử dụng (29/11/2026):** hệ thống project-cse chỉ dành cho sinh viên Khoa Khoa học và Kỹ thuật Máy tính, nên phân hệ Đồ án chỉ bật cho sinh viên khoa này. Xác định bằng dữ liệu myBK đã lưu (`src/lib/features/eligibility.ts`): tên khoa trong CTĐT → mã CTĐT có `_MT_` → mã lớp bắt đầu `MT`; chưa kết nối myBK thì coi là không đủ điều kiện. Người không đủ điều kiện: ẩn mục Đồ án (dock, Ctrl K, Tổng quan, trang Kết nối, menu avatar), `/thesis` chuyển về `/`, mọi `/api/thesis*` trả 404, không bao giờ gọi project-cse. **Không có thông báo nào trên giao diện.**
+
 > Trạng thái: **chưa triển khai**. Tài liệu ghi lại kiểm kê chức năng hệ thống đồ án của trường (`project-cse.hcmut.edu.vn`), danh sách chức năng chọn lọc, kiến trúc kết nối, mô hình dữ liệu và lộ trình. Tick `[ ]` khi xong. Kết quả bước T0 (spike) ở mục 5.
 >
 > Liên quan: `PLAN.md` (Phân hệ 7), `SYNC_PLAN` (đồng bộ nền và thông báo, nếu đã được lưu vào repo), `UI_PLAN.md` (kiểu giao diện đang dùng).

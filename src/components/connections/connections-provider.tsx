@@ -75,3 +75,11 @@ export function useConnection(provider: ProviderId): ConnectionView | null {
     return list.find((c) => c.isPrimary) ?? list[0] ?? null;
   }, [data, provider]);
 }
+
+/** Tính năng người dùng được dùng; chưa tải xong thì coi như không (tránh hiện rồi biến mất) */
+const NO_FEATURES = { thesis: false } as const;
+
+export function useFeatures(): { thesis: boolean } {
+  const { data } = useConnections();
+  return data?.features ?? NO_FEATURES;
+}

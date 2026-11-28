@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserId } from "@/lib/google-auth";
+import { canUseThesis } from "@/lib/features/eligibility";
+import { featureNotFound } from "@/lib/thesis/route-helpers";
 import { unauthorizedResponse } from "@/lib/thesis/errors";
 import {
   ManualInputError,
@@ -14,6 +16,7 @@ export const dynamic = "force-dynamic";
 export async function PUT(request: NextRequest) {
   const userId = await getSessionUserId();
   if (!userId) return unauthorizedResponse();
+  if (!(await canUseThesis(userId))) return featureNotFound();
 
   try {
     const body = await request.json().catch(() => null);

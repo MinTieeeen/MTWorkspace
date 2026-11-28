@@ -1,13 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronUp, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useFeatures } from "@/components/connections/connections-provider";
 import {
-  NAV_GROUPS,
-  NAV_ITEMS,
+  visibleNavGroups,
   isActiveHref,
   openCommandPalette,
 } from "./nav-items";
@@ -26,6 +26,9 @@ type HueStyle = React.CSSProperties & { "--hue": string };
  */
 export function Dock() {
   const pathname = usePathname();
+  const features = useFeatures();
+  const groups = useMemo(() => visibleNavGroups(features), [features]);
+  const items = useMemo(() => groups.flat(), [groups]);
   const [mouseX, setMouseX] = useState<number | null>(null);
   const [reduced, setReduced] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
@@ -106,7 +109,7 @@ export function Dock() {
             onMouseLeave={() => setMouseX(null)}
             className="flex h-[60px] items-end gap-1.5 rounded-2xl border border-white/[0.07] bg-[hsl(222_40%_10%/0.94)] px-2 pb-2 shadow-[0_14px_44px_-12px_rgba(2,8,23,0.6),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl"
           >
-            {NAV_GROUPS.map((group, gi) => (
+            {groups.map((group, gi) => (
               <Fragment key={gi}>
                 {gi > 0 && (
                   <span aria-hidden className="mx-0.5 mb-2 h-7 w-px self-end bg-white/[0.08]" />
@@ -195,7 +198,7 @@ export function Dock() {
               : "translate-y-6 opacity-0"
           )}
         >
-          {NAV_ITEMS.map((item) => (
+          {items.map((item) => (
             <span
               key={item.href}
               aria-hidden

@@ -57,7 +57,7 @@ export function useSetupProgress(onConnectMyBk: () => void) {
       {
         key: "hcmut",
         title: "Liên kết Google HCMUT",
-        desc: "Gmail trường và thông tin đồ án.",
+        desc: data.features.thesis ? "Gmail trường và thông tin đồ án." : "Gmail và lịch của trường.",
         done: hasHcmut,
         action: { label: "Liên kết", run: () => startGoogleLink({ hint: "hcmut" }) },
       },

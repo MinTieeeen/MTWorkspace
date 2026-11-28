@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
 import { formatDateVi, getExamTimestampMs, normalizeSearch } from "@/lib/format";
 import type { NormalizedTimetableItem } from "@/lib/mybk-timetable";
 import type { NormalizedExamItem } from "@/lib/mybk-exams";
-import { NAV_ITEMS, OPEN_COMMAND_EVENT } from "./nav-items";
+import { OPEN_COMMAND_EVENT, visibleNavGroups } from "./nav-items";
+import { useFeatures } from "@/components/connections/connections-provider";
 import { toggleTheme } from "./theme-toggle";
 
 interface CommandItem {
@@ -34,6 +35,7 @@ const PER_GROUP = 6;
 /** Bảng lệnh Ctrl K: tìm trang, môn học, ca thi và thao tác nhanh. Tìm không phân biệt dấu. */
 export function CommandPalette() {
   const router = useRouter();
+  const features = useFeatures();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -86,7 +88,7 @@ export function CommandPalette() {
 
   const allItems = useMemo<CommandItem[]>(() => {
     const go = (href: string) => () => router.push(href);
-    const pages: CommandItem[] = NAV_ITEMS.map((n) => ({
+    const pages: CommandItem[] = visibleNavGroups(features).flat().map((n) => ({
       id: `page-${n.href}`,
       group: "Trang",
       label: n.title,
@@ -141,7 +143,7 @@ export function CommandPalette() {
         id: "act-connections",
         group: "Thao tác",
         label: "Kết nối tài khoản",
-        sub: "Google, myBK, hệ thống đồ án",
+        sub: features.thesis ? "Google, myBK, hệ thống đồ án" : "Google, myBK",
         icon: PlugZap,
         search: normalizeSearch("ket noi tai khoan google mybk sso hcmut do an lien ket connections settings cai dat"),
         run: () => router.push("/settings/connections"),
@@ -149,7 +151,7 @@ export function CommandPalette() {
     ];
 
     return [...pages, ...subjectItems, ...examItems, ...actions];
-  }, [subjects, exams, router]);
+  }, [subjects, exams, router, features]);
 
   const results = useMemo(() => {
     const q = normalizeSearch(query.trim());

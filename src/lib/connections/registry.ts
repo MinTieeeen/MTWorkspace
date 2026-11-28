@@ -2,6 +2,7 @@
 // Không gọi dịch vụ ngoài: chỉ đọc database, nên nhanh và gọi thường xuyên được.
 
 import { prisma } from "@/lib/prisma";
+import { getFeatureFlags } from "@/lib/features/eligibility";
 import { decodeMyBkJwt } from "@/lib/mybk";
 import { isGoogleOAuthConfigured } from "@/lib/google-auth";
 import {
@@ -23,7 +24,7 @@ function mapAuthState(authState: string | null | undefined): ConnState {
 }
 
 export async function listConnections(userId: string): Promise<ConnectionsPayload | null> {
-  const [user, googleAccounts, mybk, cse] = await Promise.all([
+  const [user, googleAccounts, mybk, cse, features] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, name: true, primaryEmail: true, avatarUrl: true },
@@ -57,6 +58,7 @@ export async function listConnections(userId: string): Promise<ConnectionsPayloa
       },
     }),
     prisma.projectCseConnection.findUnique({ where: { userId } }),
+    getFeatureFlags(userId),
   ]);
   if (!user) return null;
 
@@ -103,7 +105,8 @@ export async function listConnections(userId: string): Promise<ConnectionsPayloa
 
   // ----- Hệ thống đồ án: kế thừa Google @hcmut.edu.vn -----
   const hasHcmut = googleAccounts.some((g) => g.accountType === "HCMUT");
-  connections.push({
+  // Chỉ có với sinh viên đủ điều kiện (không nêu lý do khi ẩn)
+  if (features.thesis) connections.push({
     provider: "PROJECT_CSE",
     key: "PROJECT_CSE",
     label: hasHcmut ? googleAccounts.find((g) => g.accountType === "HCMUT")!.email : null,
@@ -118,6 +121,7 @@ export async function listConnections(userId: string): Promise<ConnectionsPayloa
     connections,
     overall: worstState(connections),
     isGoogleConfigured: isGoogleOAuthConfigured(),
+    features,
   };
 }
 

@@ -18,7 +18,11 @@ export interface NavItem {
   hue: string;
   /** Từ khoá tìm kiếm thêm (không dấu cũng được) */
   keywords?: string;
+  /** Chỉ hiện khi người dùng được dùng tính năng này */
+  feature?: "thesis";
 }
+
+export type NavFeatures = { thesis: boolean };
 
 /** Các nhóm điều hướng, giữa các nhóm có vạch ngăn trong dock */
 export const NAV_GROUPS: NavItem[][] = [
@@ -72,11 +76,19 @@ export const NAV_GROUPS: NavItem[][] = [
       hint: "Đồ án chuyên ngành, mốc nộp, lịch bảo vệ, cuộc họp",
       icon: FolderKanban,
       keywords: "do an chuyen nganh thesis bao ve hoi dong gvhd",
+      feature: "thesis",
     },
   ],
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flat();
+
+/** Bỏ các mục người dùng không được dùng (chưa biết thì coi như không có) */
+export function visibleNavGroups(features: NavFeatures | null | undefined): NavItem[][] {
+  return NAV_GROUPS.map((g) => g.filter((i) => !i.feature || Boolean(features?.[i.feature]))).filter(
+    (g) => g.length > 0
+  );
+}
 
 export function isActiveHref(href: string, pathname: string): boolean {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
