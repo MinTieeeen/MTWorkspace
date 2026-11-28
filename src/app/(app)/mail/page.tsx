@@ -28,6 +28,7 @@ import {
   gmailThreadUrl,
 } from "@/lib/gmail-ui";
 import { cn } from "@/lib/utils";
+import { startGoogleGrant, startGoogleLink } from "@/lib/auth/links";
 
 interface GmailListItem {
   id: string;
@@ -199,6 +200,9 @@ function MailWorkspaceContent() {
   const [loading, setLoading] = useState(true);
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [apiErrors, setApiErrors] = useState<string[]>([]);
+  // Có tài khoản Google nhưng chưa cái nào cấp quyền Gmail
+  const [missingGmail, setMissingGmail] = useState(false);
+  const [grantAccountId, setGrantAccountId] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
   // Bộ lọc: thư mục, tài khoản cụ thể (mặc định tất cả), từ khoá
@@ -244,6 +248,8 @@ function MailWorkspaceContent() {
 
       const data = await res.json();
       setAuthenticated(Boolean(data.authenticated));
+      setMissingGmail(Boolean(data.missingScope));
+      setGrantAccountId(data.withoutGmail?.[0]?.id ?? null);
       setAccounts(data.accounts || []);
       const list: GmailListItem[] = data.messages || [];
       setMessages(list);
@@ -478,10 +484,16 @@ function MailWorkspaceContent() {
               className="m-auto rounded-none border-0"
               title="Chưa đăng nhập Google"
               description="Đăng nhập để xem hộp thư Gmail của bạn."
-              actionLabel="Đăng nhập Google"
-              onConnect={() => {
-                window.location.href = "/api/auth/google?mode=login";
-              }}
+              actionLabel="Liên kết Google"
+              onConnect={() => startGoogleLink()}
+            />
+          ) : missingGmail ? (
+            <ConnectPrompt
+              className="m-auto rounded-none border-0"
+              title="Cấp quyền Gmail"
+              description="Cho phép workspace đọc hộp thư Gmail của bạn. Google chỉ hỏi thêm quyền này, không cần đăng nhập lại."
+              actionLabel="Cấp quyền Gmail"
+              onConnect={() => startGoogleGrant({ scopes: ["gmail"], accountId: grantAccountId ?? undefined })}
             />
           ) : listError ? (
             <ErrorState

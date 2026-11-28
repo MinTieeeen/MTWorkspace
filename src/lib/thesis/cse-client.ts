@@ -66,7 +66,7 @@ export async function getNarrowGoogleToken(accountId: string): Promise<string> {
   }
 
   // invalid_grant: người dùng đã thu hồi quyền hoặc refresh token hết hiệu lực
-  if (res.status === 400 || res.status === 401) throw new ThesisError("SSO_EXPIRED");
+  if (res.status === 400 || res.status === 401) throw new ThesisError("NEEDS_REAUTH");
   if (!res.ok) throw new ThesisError("UPSTREAM");
 
   const json = (await res.json().catch(() => null)) as {
@@ -109,7 +109,7 @@ export async function loginProjectCse(accessToken: string): Promise<CseSession> 
   } catch {
     throw new ThesisError("UPSTREAM");
   }
-  if (res.status === 401 || res.status === 403) throw new ThesisError("SSO_EXPIRED");
+  if (res.status === 401 || res.status === 403) throw new ThesisError("NEEDS_REAUTH");
   if (!res.ok) throw new ThesisError("UPSTREAM");
 
   const cookie = (res.headers.getSetCookie?.() ?? [])
@@ -166,7 +166,7 @@ export async function cseGet<T>(
   }
   if (res.status === 401 || res.status === 403) {
     clearCseSession(userId);
-    throw new ThesisError("SSO_EXPIRED");
+    throw new ThesisError("NEEDS_REAUTH");
   }
   if (res.status === 404 && opts.allowNotFound) return null;
   if (!res.ok) throw new ThesisError("UPSTREAM");

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -12,13 +12,16 @@ import {
   StickyNote,
   User,
 } from "lucide-react";
+import { SetupChecklist, useSetupProgress } from "@/components/dashboard/setup-checklist";
 import { ThesisMeetingReminder } from "@/components/dashboard/thesis-meeting-reminder";
 import { GmailInboxWidget } from "@/components/dashboard/gmail-inbox-widget";
 import { MyBkConnectModal } from "@/components/mybk/mybk-connect-modal";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { HcmutMark } from "@/components/connections/connection-bits";
 import { DashboardSkeleton } from "@/components/ui/skeleton";
-import { ConnectPrompt, ErrorState, StaleBanner } from "@/components/ui/state";
+import { ErrorState, StaleBanner } from "@/components/ui/state";
 import {
   DAY_SHORT,
   calendarDaysUntil,
@@ -40,6 +43,7 @@ import {
 import type { NormalizedTimetableItem } from "@/lib/mybk-timetable";
 import type { NormalizedExamItem } from "@/lib/mybk-exams";
 import { cn } from "@/lib/utils";
+import { ConnectionPrompt } from "@/components/connections/connection-gate";
 
 type TimetablePayload = ResourcePayload & { items?: NormalizedTimetableItem[] };
 type ExamsPayload = ResourcePayload & { items?: NormalizedExamItem[] };
@@ -81,24 +85,23 @@ function ResourceFallback({
   const inner = "rounded-none border-0 py-10";
   if (res.status === "not-connected") {
     return (
-      <ConnectPrompt
+      <ConnectionPrompt
+        provider="MYBK"
+        state="NOT_CONNECTED"
+        what={what}
+        onAction={onConnect}
         className={inner}
-        title="Chưa kết nối myBK"
-        description={`Kết nối tài khoản để xem ${what}.`}
-        actionLabel="Kết nối myBK"
-        onConnect={onConnect}
       />
     );
   }
   if (res.status === "sso-expired") {
     return (
-      <ConnectPrompt
-        expired
+      <ConnectionPrompt
+        provider="MYBK"
+        state="NEEDS_REAUTH"
+        what={what}
+        onAction={onConnect}
         className={inner}
-        title="Phiên đăng nhập myBK đã hết hạn"
-        description="Đăng nhập lại để cập nhật dữ liệu mới."
-        actionLabel="Đăng nhập lại"
-        onConnect={onConnect}
       />
     );
   }
@@ -127,6 +130,8 @@ export default function HomePage() {
     isEmpty: (d) => !d.items || d.items.length === 0,
   });
   const [connectOpen, setConnectOpen] = useState(false);
+  const openMyBk = useCallback(() => setConnectOpen(true), []);
+  const setup = useSetupProgress(openMyBk);
   const [now, setNow] = useState<number | null>(null);
 
   useEffect(() => {
@@ -196,7 +201,10 @@ export default function HomePage() {
     return <DashboardSkeleton />;
   }
 
-  const stale = timetable.isStale || exams.isStale;
+  // Chưa liên kết myBK (cả hai nguồn đều báo chưa kết nối): ẩn các thẻ cần dữ liệu myBK
+  const noMyBk =
+    timetable.status === "not-connected" && exams.status === "not-connected";
+  const stale = !noMyBk && (timetable.isStale || exams.isStale);
   // Buổi học kế tiếp chưa diễn ra: đánh dấu "Tiếp theo"
   const nextSession = groups
     .flatMap((g) => g.sessions)
@@ -216,6 +224,37 @@ export default function HomePage() {
         />
       )}
 
+      {setup.visible && (
+        <SetupChecklist steps={setup.steps} doneCount={setup.doneCount} onDismiss={setup.dismiss} />
+      )}
+
+      {noMyBk ? (
+        /* Chưa kết nối myBK: ẩn Lịch học và Lịch thi, chỉ để một thẻ kết nối gọn */
+        <div className="grid items-start gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-7">
+            <GmailInboxWidget />
+          </div>
+          <div className="space-y-5 lg:col-span-5">
+            {!setup.visible && (
+            <Card className="flex items-center gap-3 px-5 py-4">
+              <HcmutMark />
+              <div className="min-w-0 flex-1">
+                <p className="font-display text-sm font-semibold text-foreground">
+                  Kết nối myBK
+                </p>
+                <p className="text-[13px] text-muted-foreground">
+                  Để xem lịch học và lịch thi tại đây.
+                </p>
+              </div>
+              <Button size="sm" onClick={() => setConnectOpen(true)}>
+                Kết nối
+              </Button>
+            </Card>
+            )}
+            <ThesisMeetingReminder />
+          </div>
+        </div>
+      ) : (
       <div className="grid items-start gap-5 lg:grid-cols-12">
         {/* ===== Cột trái: lịch học ===== */}
         <Card className="lg:col-span-7">
@@ -461,6 +500,7 @@ export default function HomePage() {
           <GmailInboxWidget />
         </div>
       </div>
+      )}
 
       {/* ===== Tính năng sắp có: gọn trong một dòng ===== */}
       <div className="grid gap-3 sm:grid-cols-2">

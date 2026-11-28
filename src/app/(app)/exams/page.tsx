@@ -8,7 +8,6 @@ import {
   FileCheck2,
   MapPin,
   PartyPopper,
-  RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
@@ -19,7 +18,6 @@ import { Select } from "@/components/ui/select";
 import { useRetained } from "@/components/ui/modal";
 import { ExamScheduleSkeleton } from "@/components/ui/skeleton";
 import {
-  ConnectPrompt,
   EmptyState,
   ErrorState,
   StaleBanner,
@@ -42,6 +40,8 @@ import {
 } from "@/lib/format";
 import { buildExamIcs, downloadIcs } from "@/lib/ics";
 import { useMybkResource, type ResourcePayload } from "@/lib/use-mybk-resource";
+import { ConnectionPrompt } from "@/components/connections/connection-gate";
+import { MyBkSyncControls } from "@/components/mybk/sync-controls";
 
 type ExamTypeFilter = "ALL" | "CK" | "GK";
 
@@ -297,18 +297,11 @@ export default function ExamSchedulePage() {
             onRetry={exams.retry}
           />
         ) : (
-          <ConnectPrompt
-            expired={expired}
-            title={
-              expired ? "Phiên đăng nhập myBK đã hết hạn" : "Chưa kết nối myBK"
-            }
-            description={
-              expired
-                ? "Đăng nhập lại để cập nhật lịch thi."
-                : "Kết nối tài khoản để xem lịch thi của bạn."
-            }
-            actionLabel={expired ? "Đăng nhập lại" : "Kết nối myBK"}
-            onConnect={() => setConnectOpen(true)}
+          <ConnectionPrompt
+            provider="MYBK"
+            state={expired ? "NEEDS_REAUTH" : "NOT_CONNECTED"}
+            what="lịch thi"
+            onAction={() => setConnectOpen(true)}
           />
         )}
         <MyBkConnectModal
@@ -402,21 +395,12 @@ export default function ExamSchedulePage() {
             <CalendarPlus className="h-4 w-4" />
             Xuất lịch
           </Button>
-          <Button
-            variant="secondary"
-            size="icon"
-            onClick={handleRefresh}
-            disabled={refreshing}
-            aria-label="Làm mới từ myBK"
-            title="Làm mới từ myBK"
-          >
-            <RefreshCw
-              className={cn(
-                "h-4 w-4",
-                (refreshing || exams.refreshing) && "animate-spin"
-              )}
-            />
-          </Button>
+          <MyBkSyncControls
+            lastSyncedAt={exams.lastSyncedAt}
+            refreshing={refreshing || exams.refreshing}
+            failed={exams.isStale}
+            onRefresh={handleRefresh}
+          />
         </div>
       </div>
 

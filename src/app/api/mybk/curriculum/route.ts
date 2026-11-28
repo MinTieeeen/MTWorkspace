@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireUserId } from "@/lib/auth/require-user";
 import { errorResponse } from "@/lib/api-error";
 import {
   getStoredCurriculumProgress,
@@ -6,20 +7,22 @@ import {
 } from "@/lib/mybk-curriculum";
 
 export async function GET(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   const { searchParams } = new URL(request.url);
   const revalidate = searchParams.get("revalidate") === "1";
   const force = searchParams.get("force") === "1";
 
   try {
     if (revalidate || force) {
-      const data = await revalidateCurriculumFromMyBk(force);
+      const data = await revalidateCurriculumFromMyBk(auth.userId, force);
       return NextResponse.json(data);
     }
 
-    const data = await getStoredCurriculumProgress();
+    const data = await getStoredCurriculumProgress(auth.userId);
     return NextResponse.json(data);
   } catch (error) {
-    const fallback = await getStoredCurriculumProgress().catch(() => null);
+    const fallback = await getStoredCurriculumProgress(auth.userId).catch(() => null);
     return errorResponse(
       error,
       fallback && fallback.blocks.length > 0
@@ -30,8 +33,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST() {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
-    const data = await revalidateCurriculumFromMyBk(true);
+    const data = await revalidateCurriculumFromMyBk(auth.userId, true);
     return NextResponse.json(data);
   } catch (error) {
     const message =

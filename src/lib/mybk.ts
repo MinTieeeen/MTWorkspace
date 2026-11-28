@@ -1,7 +1,9 @@
 import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
+import type { MyBkAccount } from "@prisma/client";
 import { prisma } from "./prisma";
+import { classifyError } from "./api-error";
+import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import { decryptCredential, encryptCredential } from "./auth/credential-crypto";
 
 const MYBK_CAS_SERVICE = "https://mybk.hcmut.edu.vn/app/login/cas";
 const MYBK_SSO_LOGIN_URL = `https://sso.hcmut.edu.vn/cas/login?service=${encodeURIComponent(
@@ -26,11 +28,6 @@ const MYBK_STUDENT_OVERVIEW_API =
 const MYBK_OTHER_COURSES_API =
   "https://mybk.hcmut.edu.vn/api/share/ket-qua-hoc-tap/danh-sach-diem-mon-hoc-khac/v2";
 
-const LOCAL_CACHE_PATH = path.join(
-  process.cwd(),
-  ".mybk-transcript-cache.json"
-);
-
 /**
  * Stale threshold for SWR background revalidation (5 minutes)
  */
@@ -42,9 +39,10 @@ export const SWR_STALE_THRESHOLD_MS = 5 * 60 * 1000;
 const TOKEN_EXPIRY_BUFFER_MS = 5 * 60 * 1000;
 
 /**
- * Singleton lock to prevent concurrent SSO/myBK requests from triggering HTTP 429
+ * Khóa theo người dùng: các lần đồng bộ bảng điểm chạy song song của cùng một người dùng
+ * dùng chung một promise (tránh gọi myBK dồn dập gây HTTP 429).
  */
-let activeSyncPromise: Promise<MyBkTranscriptPayload> | null = null;
+const activeSyncByUser = new Map<string, Promise<MyBkTranscriptPayload>>();
 
 export interface RawMyBkComponentScore {
   ma: string;
@@ -334,44 +332,8 @@ export function parseV1GradeDetailsList(
   return { components, tketScore };
 }
 
-function getEncryptionKey(): Buffer {
-  const secret =
-    process.env.SESSION_SECRET || "mt-workspace-local-secret-key-2026";
-  return crypto.createHash("sha256").update(secret).digest();
-}
-
-export function encryptCredential(plainText: string): string {
-  const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", getEncryptionKey(), iv);
-  const encrypted = Buffer.concat([
-    cipher.update(plainText, "utf8"),
-    cipher.final(),
-  ]);
-  const authTag = cipher.getAuthTag();
-  return `${iv.toString("base64url")}.${authTag.toString(
-    "base64url"
-  )}.${encrypted.toString("base64url")}`;
-}
-
-export function decryptCredential(cipherText: string): string | null {
-  try {
-    const [ivB64, tagB64, dataB64] = cipherText.split(".");
-    if (!ivB64 || !tagB64 || !dataB64) return null;
-    const decipher = crypto.createDecipheriv(
-      "aes-256-gcm",
-      getEncryptionKey(),
-      Buffer.from(ivB64, "base64url")
-    );
-    decipher.setAuthTag(Buffer.from(tagB64, "base64url"));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataB64, "base64url")),
-      decipher.final(),
-    ]);
-    return decrypted.toString("utf8");
-  } catch {
-    return null;
-  }
-}
+// Mã hóa mật khẩu SSO: xem src/lib/auth/credential-crypto.ts (CREDENTIAL_KEY, định dạng v2)
+export { encryptCredential, decryptCredential };
 
 export function decodeMyBkJwt(token: string): {
   sub?: string;
@@ -547,47 +509,138 @@ export async function loginMyBkCasSso(
   return { jwtToken, studentId: decoded.sub };
 }
 
+/** Số lần sai mật khẩu SSO liên tiếp trước khi dừng hẳn (tránh khóa tài khoản SSO) */
+const MAX_SSO_AUTH_FAILS = 2;
+/** Chờ ngần này trước khi thử đăng nhập lại SSO sau lỗi mạng / SSO không phản hồi */
+const SSO_BACKOFF_MS = 5 * 60 * 1000;
+
+/** Mỗi MSSV chỉ có một lần đăng nhập SSO đang chạy; các yêu cầu khác chờ chung kết quả */
+const reloginInflight = new Map<string, Promise<string>>();
+
+function isCredentialError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /Sai tên đăng nhập|xác thực bổ sung/i.test(msg);
+}
+
 /**
- * Auto-SSO Token Manager
+ * Đăng nhập SSO lại bằng mật khẩu đã lưu (chỉ khi người dùng bật "Đồng bộ nền").
+ * Trả về JWT mới, hoặc ném lỗi TOKEN_EXPIRED khi cần người dùng đăng nhập lại.
  */
-export async function ensureValidMyBkJwt(account: {
-  studentId: string;
-  jwtToken: string;
-  tokenExpiresAt: bigint | null;
-  ssoUsername: string | null;
-  encryptedPassword: string | null;
-}): Promise<{ jwtToken: string; refreshed: boolean }> {
-  const now = Date.now();
+async function reloginWithStoredPassword(account: MyBkAccount): Promise<string> {
+  if (
+    !account.storePassword ||
+    !account.ssoUsername ||
+    !account.encryptedPassword ||
+    account.authState === "NEEDS_REAUTH"
+  ) {
+    throw new Error("TOKEN_EXPIRED");
+  }
+  if (account.nextAttemptAt && account.nextAttemptAt.getTime() > Date.now()) {
+    throw new Error("SSO_BACKOFF: sso.hcmut tạm thời không phản hồi");
+  }
+
+  const running = reloginInflight.get(account.studentId);
+  if (running) return running;
+
+  const task = (async () => {
+    const plainPassword = decryptCredential(account.encryptedPassword!);
+    if (!plainPassword) {
+      await prisma.myBkAccount
+        .update({
+          where: { studentId: account.studentId },
+          data: { authState: "NEEDS_REAUTH", lastError: "CREDENTIAL_UNREADABLE" },
+        })
+        .catch(() => undefined);
+      throw new Error("TOKEN_EXPIRED");
+    }
+    try {
+      const fresh = await loginMyBkCasSso(account.ssoUsername!, plainPassword);
+      const decoded = decodeMyBkJwt(fresh.jwtToken);
+      await prisma.myBkAccount
+        .update({
+          where: { studentId: account.studentId },
+          data: {
+            jwtToken: fresh.jwtToken,
+            tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
+            authState: "OK",
+            authFailCount: 0,
+            lastError: null,
+            nextAttemptAt: null,
+          },
+        })
+        .catch(() => undefined);
+      return fresh.jwtToken;
+    } catch (err) {
+      if (isCredentialError(err)) {
+        const fails = account.authFailCount + 1;
+        await prisma.myBkAccount
+          .update({
+            where: { studentId: account.studentId },
+            data: {
+              authFailCount: fails,
+              authState: fails >= MAX_SSO_AUTH_FAILS ? "NEEDS_REAUTH" : account.authState,
+              lastError: "SSO_CREDENTIALS",
+            },
+          })
+          .catch(() => undefined);
+        throw new Error("TOKEN_EXPIRED");
+      }
+      await prisma.myBkAccount
+        .update({
+          where: { studentId: account.studentId },
+          data: {
+            authState: "BACKOFF",
+            lastError: "SSO_UPSTREAM",
+            nextAttemptAt: new Date(Date.now() + SSO_BACKOFF_MS),
+          },
+        })
+        .catch(() => undefined);
+      throw err;
+    }
+  })();
+
+  reloginInflight.set(account.studentId, task);
+  try {
+    return await task;
+  } finally {
+    reloginInflight.delete(account.studentId);
+  }
+}
+
+/**
+ * Cửa duy nhất lấy JWT myBK còn hạn cho một tài khoản.
+ * Hết hạn thì đăng nhập SSO lại (nếu được phép); không được thì ném TOKEN_EXPIRED.
+ */
+export async function ensureValidMyBkJwt(
+  account: MyBkAccount
+): Promise<{ jwtToken: string; refreshed: boolean }> {
   const decoded = decodeMyBkJwt(account.jwtToken);
   const expMs = account.tokenExpiresAt
     ? Number(account.tokenExpiresAt)
     : decoded.exp || 0;
 
-  if (account.jwtToken && expMs - TOKEN_EXPIRY_BUFFER_MS > now) {
+  if (account.jwtToken && expMs - TOKEN_EXPIRY_BUFFER_MS > Date.now()) {
     return { jwtToken: account.jwtToken, refreshed: false };
   }
+  return { jwtToken: await reloginWithStoredPassword(account), refreshed: true };
+}
 
-  if (account.ssoUsername && account.encryptedPassword) {
-    const plainPassword = decryptCredential(account.encryptedPassword);
-    if (plainPassword) {
-      const fresh = await loginMyBkCasSso(account.ssoUsername, plainPassword);
-      const freshDecoded = decodeMyBkJwt(fresh.jwtToken);
-      try {
-        await prisma.myBkAccount.update({
-          where: { studentId: account.studentId },
-          data: {
-            jwtToken: fresh.jwtToken,
-            tokenExpiresAt: freshDecoded.exp ? BigInt(freshDecoded.exp) : null,
-          },
-        });
-      } catch {
-        // ignore if db offline
-      }
-      return { jwtToken: fresh.jwtToken, refreshed: true };
-    }
+/**
+ * Chạy một thao tác gọi myBK với JWT hợp lệ. Nếu myBK từ chối token (hết hạn giữa chừng),
+ * đăng nhập lại một lần rồi thử lại; mọi lỗi khác được ném ra để route báo "dữ liệu đã lưu".
+ */
+export async function withMyBkJwt<T>(
+  account: MyBkAccount,
+  fn: (jwtToken: string) => Promise<T>
+): Promise<{ result: T; refreshed: boolean }> {
+  const first = await ensureValidMyBkJwt(account);
+  try {
+    return { result: await fn(first.jwtToken), refreshed: first.refreshed };
+  } catch (err) {
+    if (first.refreshed || classifyError(err).code !== "NEEDS_REAUTH") throw err;
+    const fresh = await reloginWithStoredPassword(account);
+    return { result: await fn(fresh), refreshed: true };
   }
-
-  return { jwtToken: account.jwtToken, refreshed: false };
 }
 
 /**
@@ -604,7 +657,7 @@ async function resolveNumericSinhVienId(
     // ignore
   }
 
-  const cached = await readLocalCache();
+  const cached = await readLocalCache(studentId);
   if (cached?.semesters?.[0]?.sinhVienId) {
     return cached.semesters[0].sinhVienId;
   }
@@ -984,55 +1037,63 @@ export async function fetchMyBkAcademicTranscript(
   return { studentInfo, semesters, courses, otherCourses };
 }
 
+/** Bản sao bảng điểm đầy đủ (có cả trường chưa lưu thành cột) theo từng MSSV */
 export async function writeLocalCache(payload: MyBkTranscriptPayload) {
-  try {
-    await fs.writeFile(
-      LOCAL_CACHE_PATH,
-      JSON.stringify(payload, null, 2),
-      "utf8"
-    );
-  } catch {
-    // ignore
-  }
+  await writeMyBkCache(payload.studentId, "TRANSCRIPT", payload);
 }
 
-export async function readLocalCache(): Promise<MyBkTranscriptPayload | null> {
-  try {
-    const raw = await fs.readFile(LOCAL_CACHE_PATH, "utf8");
-    const parsed = JSON.parse(raw) as MyBkTranscriptPayload;
-    return {
-      ...parsed,
-      otherCourses: parsed.otherCourses || [],
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function clearLocalCache() {
-  try {
-    await fs.unlink(LOCAL_CACHE_PATH);
-  } catch {
-    // ignore
-  }
+export async function readLocalCache(
+  studentId: string | null | undefined
+): Promise<MyBkTranscriptPayload | null> {
+  const parsed = await readMyBkCache<MyBkTranscriptPayload>(studentId, "TRANSCRIPT");
+  return parsed ? { ...parsed, otherCourses: parsed.otherCourses || [] } : null;
 }
 
 /**
  * Diff Engine + Smart PostgreSQL Upsert
  */
+export class MyBkOwnershipError extends Error {
+  constructor() {
+    super("MSSV này đã được liên kết với một tài khoản workspace khác");
+    this.name = "MyBkOwnershipError";
+  }
+}
+
+/**
+ * Gắn MSSV với người dùng. Gọi TRƯỚC khi tải dữ liệu, sau khi đã chứng minh quyền sở hữu
+ * (đăng nhập SSO thành công hoặc JWT hợp lệ của đúng MSSV).
+ * - MSSV đang thuộc người khác: từ chối.
+ * - Người dùng đang gắn với MSSV khác: gỡ liên kết cũ (dữ liệu cũ giữ nguyên, không còn ai xem).
+ */
+export async function assertCanClaimStudent(userId: string, studentId: string) {
+  const existing = await prisma.myBkAccount.findUnique({
+    where: { studentId },
+    select: { userId: true },
+  });
+  if (existing?.userId && existing.userId !== userId) throw new MyBkOwnershipError();
+  await prisma.myBkAccount.updateMany({
+    where: { userId, NOT: { studentId } },
+    data: { userId: null, encryptedPassword: null, storePassword: false },
+  });
+}
+
 export async function saveAndSyncMyBkTranscript(options: {
+  userId: string;
   studentId: string;
   jwtToken: string;
   ssoUsername?: string;
+  /** Chỉ có khi người dùng vừa nhập mật khẩu */
   rawPassword?: string;
+  /** Lưu mật khẩu (mã hóa) để đồng bộ nền; undefined = giữ nguyên lựa chọn trước đó */
+  storePassword?: boolean;
   tokenRefreshed?: boolean;
 }): Promise<MyBkTranscriptPayload> {
-  const { studentId, jwtToken, ssoUsername, rawPassword, tokenRefreshed } =
+  const { userId, studentId, jwtToken, ssoUsername, rawPassword, storePassword, tokenRefreshed } =
     options;
   const { studentInfo, semesters, courses, otherCourses } =
     await fetchMyBkAcademicTranscript(jwtToken, studentId);
 
-  const existingCache = await readLocalCache();
+  const existingCache = await readLocalCache(studentId);
   const nowIso = new Date().toISOString();
   const decoded = decodeMyBkJwt(jwtToken);
   const sinhVienId =
@@ -1049,17 +1110,27 @@ export async function saveAndSyncMyBkTranscript(options: {
   const detectedChanges: SyncChangeNotification[] = [];
 
   try {
-    const encryptedPassword = rawPassword
-      ? encryptCredential(rawPassword)
-      : undefined;
+    // storePassword: true = lưu mật khẩu vừa nhập; false = xóa mật khẩu đã lưu; undefined = giữ nguyên
+    const passwordFields =
+      storePassword === true && rawPassword
+        ? { storePassword: true, encryptedPassword: encryptCredential(rawPassword) }
+        : storePassword === false
+        ? { storePassword: false, encryptedPassword: null }
+        : {};
+    // Vừa đăng nhập thành công bằng tay: xóa trạng thái lỗi đăng nhập cũ
+    const authReset = rawPassword
+      ? { authState: "OK", authFailCount: 0, lastError: null, nextAttemptAt: null }
+      : {};
 
     // 1. Upsert MyBkAccount
     const upsertedAccount = await prisma.myBkAccount.upsert({
       where: { studentId },
       update: {
+        userId,
         sinhVienId,
         ...(ssoUsername ? { ssoUsername } : {}),
-        ...(encryptedPassword ? { encryptedPassword } : {}),
+        ...passwordFields,
+        ...authReset,
         jwtToken,
         tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
         studentInfoJson: resolvedStudentInfo
@@ -1068,10 +1139,11 @@ export async function saveAndSyncMyBkTranscript(options: {
         lastSyncedAt: new Date(nowIso),
       },
       create: {
+        userId,
         studentId,
         sinhVienId,
         ssoUsername: resolvedSsoUsername,
-        encryptedPassword: encryptedPassword || null,
+        ...passwordFields,
         jwtToken,
         tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
         studentInfoJson: resolvedStudentInfo
@@ -1296,7 +1368,9 @@ export async function saveAndSyncMyBkTranscript(options: {
       studentId,
       ssoUsername: upsertedAccount.ssoUsername,
       hasAutoSso: Boolean(
-        upsertedAccount.ssoUsername && upsertedAccount.encryptedPassword
+        upsertedAccount.storePassword &&
+          upsertedAccount.ssoUsername &&
+          upsertedAccount.encryptedPassword
       ),
       isStale: false,
       tokenRefreshed: Boolean(tokenRefreshed),
@@ -1340,85 +1414,64 @@ export async function saveAndSyncMyBkTranscript(options: {
  * Background SWR Revalidation Engine
  */
 export async function backgroundRevalidateMyBkTranscript(
+  userId: string,
   force = false
 ): Promise<MyBkTranscriptPayload> {
-  if (activeSyncPromise) {
-    return activeSyncPromise;
-  }
+  const running = activeSyncByUser.get(userId);
+  if (running) return running;
 
-  activeSyncPromise = (async () => {
-    try {
-      const account = await prisma.myBkAccount
-        .findFirst({ orderBy: { updatedAt: "desc" } })
-        .catch(() => null);
+  const task = (async () => {
+    const account = await getMyBkAccountForUser(userId).catch(() => null);
+    if (!account) return getStoredMyBkTranscript(userId);
 
-      if (!account) {
-        return getStoredMyBkTranscript();
-      }
-
-      const lastSyncedMs = account.lastSyncedAt
-        ? account.lastSyncedAt.getTime()
-        : 0;
-      const isStale = Date.now() - lastSyncedMs > SWR_STALE_THRESHOLD_MS;
-      const missingV1Fields = await prisma.academicSemester
-        .findFirst({
-          where: {
-            studentId: account.studentId,
-            maNamHocHocKy: { not: "BL" },
-            diemTBTLChungHe10: { not: null },
-          },
-        })
-        .then((row) => !row)
-        .catch(() => false);
-
-      if (!force && !isStale && !missingV1Fields) {
-        return getStoredMyBkTranscript();
-      }
-
-      const { jwtToken, refreshed } = await ensureValidMyBkJwt(account);
-
-      try {
-        return await saveAndSyncMyBkTranscript({
+    const lastSyncedMs = account.lastSyncedAt ? account.lastSyncedAt.getTime() : 0;
+    const isStale = Date.now() - lastSyncedMs > SWR_STALE_THRESHOLD_MS;
+    const missingV1Fields = await prisma.academicSemester
+      .findFirst({
+        where: {
           studentId: account.studentId,
-          jwtToken,
-          ssoUsername: account.ssoUsername || undefined,
-          tokenRefreshed: refreshed,
-        });
-      } catch (apiErr) {
-        if (account.ssoUsername && account.encryptedPassword) {
-          const plainPassword = decryptCredential(account.encryptedPassword);
-          if (plainPassword) {
-            const freshSso = await loginMyBkCasSso(
-              account.ssoUsername,
-              plainPassword
-            );
-            return await saveAndSyncMyBkTranscript({
-              studentId: account.studentId,
-              jwtToken: freshSso.jwtToken,
-              ssoUsername: account.ssoUsername,
-              tokenRefreshed: true,
-            });
-          }
-        }
-        throw apiErr;
-      }
-    } finally {
-      activeSyncPromise = null;
+          maNamHocHocKy: { not: "BL" },
+          diemTBTLChungHe10: { not: null },
+        },
+      })
+      .then((row) => !row)
+      .catch(() => false);
+
+    if (!force && !isStale && !missingV1Fields) {
+      return getStoredMyBkTranscript(userId);
     }
+
+    const { result } = await withMyBkJwt(account, (jwtToken) =>
+      saveAndSyncMyBkTranscript({
+        userId,
+        studentId: account.studentId,
+        jwtToken,
+        ssoUsername: account.ssoUsername || undefined,
+      })
+    );
+    return result;
   })();
 
-  return activeSyncPromise;
+  activeSyncByUser.set(userId, task);
+  try {
+    return await task;
+  } finally {
+    activeSyncByUser.delete(userId);
+  }
 }
 
 /**
  * Fast <20ms Reader from PostgreSQL (with local cache fallback)
  */
-export async function getStoredMyBkTranscript(): Promise<MyBkTranscriptPayload> {
-  const cached = await readLocalCache();
+export async function getStoredMyBkTranscript(
+  userId: string
+): Promise<MyBkTranscriptPayload> {
+  const owned = await getMyBkAccountForUser(userId).catch(() => null);
+  const cached = owned ? await readLocalCache(owned.studentId) : null;
 
   try {
-    const account = await prisma.myBkAccount.findFirst({
-      orderBy: { updatedAt: "desc" },
+    const account = !owned ? null : await prisma.myBkAccount.findUnique({
+      where: { studentId: owned.studentId },
       include: {
         semesters: { orderBy: { sortOrder: "asc" } },
         courses: true,
@@ -1435,7 +1488,7 @@ export async function getStoredMyBkTranscript(): Promise<MyBkTranscriptPayload> 
         ? account.lastSyncedAt.getTime()
         : 0;
       const hasAutoSso = Boolean(
-        account.ssoUsername && account.encryptedPassword
+        account.storePassword && account.ssoUsername && account.encryptedPassword
       );
       const hasV1He10 = account.semesters.some((s) => Boolean(s.diemTBTLChungHe10));
       const isStale =

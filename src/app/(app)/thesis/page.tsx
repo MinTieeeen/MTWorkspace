@@ -39,6 +39,7 @@ import { ApprovalStatusModal } from "@/components/thesis/approval-status-modal";
 import { ProjectDetailModal } from "@/components/thesis/project-detail-modal";
 import { useMybkResource } from "@/lib/use-mybk-resource";
 import type { ThesisPayload } from "@/lib/thesis/types";
+import { startGoogleLink } from "@/lib/auth/links";
 
 type Tab = "overview" | "meetings" | "tasks" | "notes" | "links";
 
@@ -104,12 +105,26 @@ export default function ThesisPage() {
   /** Sau khi lưu nhập tay: yêu cầu hook tải lại */
   const handleSaved = () => window.dispatchEvent(new Event("mt-mybk-updated"));
 
-  const linkGoogle = () => {
-    window.location.href = "/api/auth/google";
-  };
+  // Liên kết Google @hcmut.edu.vn để đồng bộ đồ án từ hệ thống trường
+  const linkGoogle = () => startGoogleLink({ hint: "hcmut" });
 
   if ((!data && thesis.status === "loading") || nowMs === null) {
     return <ThesisSkeleton />;
+  }
+
+  if (thesis.status === "error" && thesis.authRequired) {
+    return (
+      <div className="mx-auto max-w-2xl pt-10">
+        <ConnectPrompt
+          title="Bạn chưa đăng nhập"
+          description="Đăng nhập Google để dùng phần Đồ án."
+          actionLabel="Đăng nhập Google"
+          onConnect={() => {
+            window.location.href = "/login?next=%2Fthesis";
+          }}
+        />
+      </div>
+    );
   }
 
   if (thesis.status === "error") {
@@ -135,7 +150,7 @@ export default function ThesisPage() {
           expired={expired}
           title={expired ? "Phiên đăng nhập trường đã hết hạn" : "Chưa liên kết tài khoản HCMUT"}
           description="Đăng nhập Google bằng tài khoản @hcmut.edu.vn để lấy thông tin đồ án từ hệ thống của trường."
-          actionLabel="Đăng nhập Google"
+          actionLabel="Liên kết Google HCMUT"
           onConnect={linkGoogle}
         />
         <div className="text-center">
@@ -186,7 +201,7 @@ export default function ThesisPage() {
             action={
               <div className="flex flex-wrap justify-center gap-2">
                 <Button size="sm" onClick={linkGoogle}>
-                  Đăng nhập Google
+                  Liên kết Google HCMUT
                 </Button>
                 <Button variant="secondary" size="sm" onClick={() => setManualOpen(true)}>
                   <Pencil className="h-3.5 w-3.5" />

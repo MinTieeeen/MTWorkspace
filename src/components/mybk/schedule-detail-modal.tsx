@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import {
   Building2,
   CalendarClock,
-  CalendarPlus,
+  
   Check,
   Copy,
   FolderKanban,
@@ -30,6 +30,7 @@ import {
   toVnMs,
 } from "@/lib/format";
 import { isScheduledItem } from "@/lib/ics";
+import { GoogleCalendarLink, MyBkFooter, MyBkUpdated } from "@/components/mybk/mybk-source";
 
 interface ScheduleDetailModalProps {
   open: boolean;
@@ -235,6 +236,7 @@ export function ScheduleDetailModal({
             <Badge tone="primary">{item.subjectCode}</Badge>
             {item.classGroup && <Badge>Nhóm {item.classGroup}</Badge>}
             <Badge>{item.numOfCredits} tín chỉ</Badge>
+            {hasSchedule && <GoogleCalendarLink href={gcalUrl} />}
           </div>
         </div>
         <button
@@ -449,31 +451,10 @@ export function ScheduleDetailModal({
             )}
           </div>
         </section>
+        <MyBkUpdated at={item.lastUpdatedTime} />
       </div>
 
-      {/* ===== Chân modal: học kỳ · cập nhật · hành động chính ===== */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-6 py-3">
-        <p className="text-xs text-muted-foreground">
-          {item.semesterYearName}
-          {item.lastUpdatedTime && (
-            <span className="font-mono">
-              {" "}
-              · cập nhật {item.lastUpdatedTime.replace("T", " ")}
-            </span>
-          )}
-        </p>
-        {hasSchedule && (
-          <a
-            href={gcalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            <CalendarPlus className="h-4 w-4" />
-            Thêm vào Google Calendar
-          </a>
-        )}
-      </div>
+      <MyBkFooter />
     </Modal>
   );
 }

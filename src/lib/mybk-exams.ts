@@ -1,13 +1,7 @@
 import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
 import { prisma } from "./prisma";
-import {
-  decryptCredential,
-  ensureValidMyBkJwt,
-  loginMyBkCasSso,
-  SWR_STALE_THRESHOLD_MS,
-} from "./mybk";
+import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
 import {
   filterRelevantSemesters,
   RawMyBkSemesterOption,
@@ -17,8 +11,6 @@ const MYBK_SEMESTER_SHORT_API =
   "https://mybk.hcmut.edu.vn/api/v1/semester-year/short?null";
 const MYBK_STUDENT_EXAM_API =
   "https://mybk.hcmut.edu.vn/api/thoi-khoa-bieu/lich-thi-sinh-vien/v1";
-
-const EXAMS_CACHE_PATH = path.join(process.cwd(), ".mybk-exams-cache.json");
 
 export type ExamPrepStatus = "NOT_STARTED" | "STUDYING" | "READY";
 
@@ -177,7 +169,7 @@ export function normalizeRawExamItem(
 
   return {
     examId: Number(raw.ID),
-    studentId: String(raw.MSSV || "2313425"),
+    studentId: String(raw.MSSV || ""),
     semesterYearCode: String(raw.MANAMHOCHOCKY || "20261"),
     semesterYearName: String(
       raw.TENNAMHOCHOCKY || "Học kỳ 1 Năm học 2026 - 2027"
@@ -260,21 +252,12 @@ function generateTraceparent(): string {
   return `01-${traceId}-${spanId}-01`;
 }
 
-export async function readExamsCache(): Promise<ExamsCacheFile | null> {
-  try {
-    const raw = await fs.readFile(EXAMS_CACHE_PATH, "utf8");
-    return JSON.parse(raw) as ExamsCacheFile;
-  } catch {
-    return null;
-  }
+export function readExamsCache(studentId: string | null | undefined) {
+  return readMyBkCache<ExamsCacheFile>(studentId, "EXAMS");
 }
 
-export async function writeExamsCache(data: ExamsCacheFile) {
-  try {
-    await fs.writeFile(EXAMS_CACHE_PATH, JSON.stringify(data, null, 2), "utf8");
-  } catch {
-    // ignore
-  }
+export function writeExamsCache(studentId: string, data: ExamsCacheFile) {
+  return writeMyBkCache(studentId, "EXAMS", data);
 }
 
 export async function fetchMyBkExamsFromApi(options: {
@@ -347,7 +330,7 @@ export async function upsertExamItemsToPostgres(
   rawItems: RawMyBkExamItem[],
   semesters?: RawMyBkSemesterOption[]
 ): Promise<NormalizedExamItem[]> {
-  const cached = await readExamsCache();
+  const cached = await readExamsCache(studentId);
   const prepMap = new Map<string, ExamPrepStatus>(
     Object.entries(cached?.prepStatuses || {}) as Array<[string, ExamPrepStatus]>
   );
@@ -395,7 +378,7 @@ export async function upsertExamItemsToPostgres(
     prepStatuses: Object.fromEntries(prepMap.entries()),
     personalNotes: Object.fromEntries(notesMap.entries()),
   };
-  await writeExamsCache(nextCache);
+  await writeExamsCache(studentId, nextCache);
 
   try {
     const validExamIds = normalized.map((i) => i.examId);
@@ -490,7 +473,7 @@ export async function upsertExamItemsToPostgres(
   return normalized;
 }
 
-export async function getStoredExams(semesterYear?: string): Promise<{
+export async function getStoredExams(userId: string, semesterYear?: string): Promise<{
   connected: boolean;
   studentId: string | null;
   hasAutoSso: boolean;
@@ -501,7 +484,8 @@ export async function getStoredExams(semesterYear?: string): Promise<{
   semesters: RawMyBkSemesterOption[];
   items: NormalizedExamItem[];
 }> {
-  const cached = await readExamsCache();
+  const account = await getMyBkAccountForUser(userId).catch(() => null);
+  const cached = account ? await readExamsCache(account.studentId) : null;
   const currentSemesterCode =
     cached?.semesters?.find((s) => s.isCurrent)?.code.toString() ||
     cached?.currentSemesterCode ||
@@ -509,10 +493,6 @@ export async function getStoredExams(semesterYear?: string): Promise<{
   const targetSemester = semesterYear || currentSemesterCode;
 
   try {
-    const account = await prisma.myBkAccount.findFirst({
-      orderBy: { updatedAt: "desc" },
-    });
-
     if (account) {
       const whereClause =
         targetSemester === "ALL"
@@ -580,7 +560,7 @@ export async function getStoredExams(semesterYear?: string): Promise<{
           connected: true,
           studentId: account.studentId,
           hasAutoSso: Boolean(
-            account.ssoUsername && account.encryptedPassword
+            account.storePassword && account.ssoUsername && account.encryptedPassword
           ),
           isStale: Date.now() - lastSyncedMs > SWR_STALE_THRESHOLD_MS,
           lastSyncedAt:
@@ -604,8 +584,8 @@ export async function getStoredExams(semesterYear?: string): Promise<{
   const notesMap = cached?.personalNotes || {};
 
   return {
-    connected: Boolean(cached?.connected),
-    studentId: cached?.studentId || "2313425",
+    connected: Boolean(account),
+    studentId: account?.studentId ?? null,
     hasAutoSso: false,
     isStale: false,
     lastSyncedAt: cached?.lastSyncedAt || null,
@@ -629,66 +609,40 @@ export async function getStoredExams(semesterYear?: string): Promise<{
 }
 
 export async function revalidateExamsFromMyBk(
+  userId: string,
   semesterYear: string,
   force = false
 ) {
-  const account = await prisma.myBkAccount
-    .findFirst({ orderBy: { updatedAt: "desc" } })
-    .catch(() => null);
+  const account = await getMyBkAccountForUser(userId).catch(() => null);
 
   if (!account) {
-    return getStoredExams(semesterYear);
+    return getStoredExams(userId, semesterYear);
   }
 
-  const { jwtToken } = await ensureValidMyBkJwt(account);
-
-  try {
+  await withMyBkJwt(account, async (jwtToken) => {
     const { semesters, items } = await fetchMyBkExamsFromApi({
       jwtToken,
       studentId: account.studentId,
       semesterYear,
     });
     if (items.length > 0 || force) {
-      await upsertExamItemsToPostgres(
-        account.studentId,
-        semesterYear,
-        items,
-        semesters
-      );
+      await upsertExamItemsToPostgres(account.studentId, semesterYear, items, semesters);
     }
-  } catch {
-    if (account.ssoUsername && account.encryptedPassword) {
-      const plainPassword = decryptCredential(account.encryptedPassword);
-      if (plainPassword) {
-        const freshSso = await loginMyBkCasSso(
-          account.ssoUsername,
-          plainPassword
-        );
-        const { semesters, items } = await fetchMyBkExamsFromApi({
-          jwtToken: freshSso.jwtToken,
-          studentId: account.studentId,
-          semesterYear,
-        });
-        await upsertExamItemsToPostgres(
-          account.studentId,
-          semesterYear,
-          items,
-          semesters
-        );
-      }
-    }
-  }
+  });
 
-  return getStoredExams(semesterYear);
+  return getStoredExams(userId, semesterYear);
 }
 
 export async function updateExamPrepAndNote(options: {
+  userId: string;
   examId: number;
   prepStatus?: ExamPrepStatus;
   personalNote?: string;
 }) {
-  const { examId, prepStatus, personalNote } = options;
-  const cached = await readExamsCache();
+  const { userId, examId, prepStatus, personalNote } = options;
+  const account = await getMyBkAccountForUser(userId);
+  if (!account) throw new Error("NOT_CONNECTED");
+  const cached = await readExamsCache(account.studentId);
   if (cached) {
     if (prepStatus) {
       cached.prepStatuses = {
@@ -702,12 +656,12 @@ export async function updateExamPrepAndNote(options: {
         [String(examId)]: personalNote,
       };
     }
-    await writeExamsCache(cached);
+    await writeExamsCache(account.studentId, cached);
   }
 
   try {
     await prisma.academicExamItem.updateMany({
-      where: { examId },
+      where: { examId, studentId: account.studentId },
       data: {
         ...(prepStatus ? { prepStatus } : {}),
         ...(personalNote !== undefined ? { personalNote } : {}),

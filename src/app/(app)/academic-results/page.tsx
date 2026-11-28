@@ -5,9 +5,7 @@ import {
   Bell,
   ChevronDown,
   GraduationCap,
-  RefreshCw,
   Search,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import { MyBkConnectModal } from "@/components/mybk/mybk-connect-modal";
@@ -25,7 +23,6 @@ import { Select } from "@/components/ui/select";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { AcademicResultsSkeleton } from "@/components/ui/skeleton";
 import {
-  ConnectPrompt,
   EmptyState,
   ErrorState,
   StaleBanner,
@@ -35,6 +32,8 @@ import { normalizeSearch } from "@/lib/format";
 import { gradeTone } from "@/lib/grades";
 import { useMybkResource, type ResourcePayload } from "@/lib/use-mybk-resource";
 import { cn } from "@/lib/utils";
+import { ConnectionPrompt } from "@/components/connections/connection-gate";
+import { MyBkSyncControls } from "@/components/mybk/sync-controls";
 
 interface StudentOverviewInfo {
   masv: string;
@@ -115,60 +114,10 @@ function formatNumericScore(
   return diemSo.toFixed(1);
 }
 
-function formatSyncTime(iso: string | null): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-}
-
 function changeSignature(changes: SyncChangeNotification[]): string {
   return changes
     .map((c) => c.id ?? `${c.courseCode}-${c.createdAt}`)
     .join("|");
-}
-
-/** Trạng thái đồng bộ nhỏ ở thanh trên cùng */
-function SyncStatus({
-  refreshing,
-  failed,
-  lastSyncedAt,
-  onRetry,
-}: {
-  refreshing: boolean;
-  failed: boolean;
-  lastSyncedAt: string | null;
-  onRetry: () => void;
-}) {
-  if (refreshing) {
-    return (
-      <span className="inline-flex items-center gap-2 text-[13px] text-muted-foreground">
-        <RefreshCw className="h-3.5 w-3.5 animate-spin text-primary" />
-        Đang đồng bộ...
-      </span>
-    );
-  }
-  if (failed) {
-    return (
-      <span className="inline-flex items-center gap-2 text-[13px] text-warning-fg">
-        <span className="h-2 w-2 rounded-full bg-warning" />
-        Đồng bộ lỗi
-        <button
-          type="button"
-          onClick={onRetry}
-          className="font-semibold underline-offset-2 hover:underline"
-        >
-          Thử lại
-        </button>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-2 text-[13px] text-muted-foreground">
-      <span className="h-2 w-2 rounded-full bg-success" />
-      {lastSyncedAt ? `Cập nhật ${formatSyncTime(lastSyncedAt)}` : "Đã đồng bộ"}
-    </span>
-  );
 }
 
 function Stat({
@@ -404,10 +353,30 @@ export default function AcademicResultsPage() {
   };
 
   const ssoExpired =
-    data?.errorCode === "SSO_EXPIRED" || resource.status === "sso-expired";
+    data?.errorCode === "NEEDS_REAUTH" || resource.status === "sso-expired";
 
   if (!data && resource.status === "loading") {
     return <AcademicResultsSkeleton />;
+  }
+
+  // Chưa từng kết nối myBK: ẩn hẳn tab Bảng điểm / Tiến độ học tập, chỉ còn khung kết nối
+  if (resource.status === "not-connected") {
+    return (
+      <div className="mx-auto max-w-2xl pt-10">
+        <ConnectionPrompt
+          provider="MYBK"
+          state="NOT_CONNECTED"
+          what="kết quả học tập"
+          onAction={() => setConnectOpen(true)}
+        />
+        <MyBkConnectModal
+          open={connectOpen}
+          onClose={() => setConnectOpen(false)}
+          connectedStudentId={null}
+          lastSyncedAt={null}
+        />
+      </div>
+    );
   }
 
   const bannerVisible =
@@ -427,18 +396,11 @@ export default function AcademicResultsPage() {
     if (resource.status === "not-connected" || resource.status === "sso-expired") {
       const expired = resource.status === "sso-expired";
       return (
-        <ConnectPrompt
-          expired={expired}
-          title={
-            expired ? "Phiên đăng nhập myBK đã hết hạn" : "Chưa kết nối myBK"
-          }
-          description={
-            expired
-              ? "Đăng nhập lại để cập nhật bảng điểm."
-              : "Kết nối tài khoản SSO HCMUT để đồng bộ bảng điểm của bạn."
-          }
-          actionLabel={expired ? "Đăng nhập lại" : "Kết nối SSO myBK"}
-          onConnect={() => setConnectOpen(true)}
+        <ConnectionPrompt
+          provider="MYBK"
+          state={expired ? "NEEDS_REAUTH" : "NOT_CONNECTED"}
+          what="bảng điểm"
+          onAction={() => setConnectOpen(true)}
         />
       );
     }
@@ -806,7 +768,7 @@ export default function AcademicResultsPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      {/* ===== Thanh trên: tab · trạng thái đồng bộ · làm mới · tài khoản SSO ===== */}
+      {/* ===== Thanh trên: tab · cập nhật lúc · làm mới ===== */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3">
         <SegmentedTabs
           value={activeTab}
@@ -818,37 +780,13 @@ export default function AcademicResultsPage() {
         />
         <div className="flex flex-wrap items-center gap-3">
           {connected && (
-            <SyncStatus
+            <MyBkSyncControls
+              lastSyncedAt={resource.lastSyncedAt}
               refreshing={resource.refreshing || refreshingManual}
               failed={resource.isStale}
-              lastSyncedAt={resource.lastSyncedAt}
-              onRetry={handleRefresh}
+              onRefresh={handleRefresh}
             />
           )}
-          {connected && (
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={handleRefresh}
-              disabled={refreshingManual}
-              aria-label="Đồng bộ ngay từ myBK"
-              title="Đồng bộ ngay từ myBK"
-            >
-              <RefreshCw
-                className={cn(
-                  "h-4 w-4",
-                  (refreshingManual || resource.refreshing) && "animate-spin"
-                )}
-              />
-            </Button>
-          )}
-          <Button
-            variant={connected ? "secondary" : "primary"}
-            onClick={() => setConnectOpen(true)}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            {connected ? "Tài khoản SSO" : "Kết nối myBK"}
-          </Button>
         </div>
       </div>
 

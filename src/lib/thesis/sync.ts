@@ -49,7 +49,7 @@ export async function syncThesis(
 
   if (!opts.force) {
     if (conn.authState === "NEEDS_REAUTH" && conn.authFailCount >= MAX_AUTH_FAILS) {
-      throw new ThesisError("SSO_EXPIRED");
+      throw new ThesisError("NEEDS_REAUTH");
     }
     if (conn.lastSyncedAt && now - conn.lastSyncedAt.getTime() < MIN_SYNC_INTERVAL_MS) {
       return { skipped: true, changed: false };
@@ -92,7 +92,7 @@ export async function syncThesis(
         if (await syncOneProject(userId, session, remoteId)) changedAny = true;
       } catch (err) {
         // Lỗi đăng nhập thì dừng hẳn; lỗi riêng một đồ án thì vẫn đồng bộ các đồ án còn lại
-        if (classifyThesisError(err) === "SSO_EXPIRED") throw err;
+        if (classifyThesisError(err) === "NEEDS_REAUTH") throw err;
         lastFailure = err;
       }
     }
@@ -106,13 +106,13 @@ export async function syncThesis(
     return { skipped: false, changed: changedAny };
   } catch (err) {
     const code = classifyThesisError(err);
-    const failCount = code === "SSO_EXPIRED" ? conn.authFailCount + 1 : conn.authFailCount;
+    const failCount = code === "NEEDS_REAUTH" ? conn.authFailCount + 1 : conn.authFailCount;
     await prisma.projectCseConnection.update({
       where: { userId },
       data: {
         authFailCount: failCount,
         authState:
-          code === "SSO_EXPIRED" && failCount >= MAX_AUTH_FAILS
+          code === "NEEDS_REAUTH" && failCount >= MAX_AUTH_FAILS
             ? "NEEDS_REAUTH"
             : code === "NOT_CONNECTED"
             ? "NEEDS_REAUTH"

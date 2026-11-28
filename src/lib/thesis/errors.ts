@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 
-export type ThesisErrorCode =
-  | "NOT_CONNECTED"
-  | "SSO_EXPIRED"
-  | "UPSTREAM"
-  | "UNKNOWN";
+import type { ConnErrorCode } from "@/lib/connections/errors";
+
+/** Mã lỗi của API đồ án: tập con của mã dùng chung (xem src/lib/connections/errors.ts) */
+export type ThesisErrorCode = Extract<ConnErrorCode, "NOT_CONNECTED" | "NEEDS_REAUTH" | "UPSTREAM" | "UNKNOWN">;
 
 const MESSAGES: Record<ThesisErrorCode, string> = {
   NOT_CONNECTED: "Chưa liên kết tài khoản Google @hcmut.edu.vn",
-  SSO_EXPIRED:
+  NEEDS_REAUTH:
     "Không đăng nhập được vào hệ thống đồ án, hãy đăng nhập lại Google",
   UPSTREAM:
     "Không kết nối được tới hệ thống đồ án của trường, vui lòng thử lại sau",
@@ -17,7 +16,7 @@ const MESSAGES: Record<ThesisErrorCode, string> = {
 
 const STATUS: Record<ThesisErrorCode, number> = {
   NOT_CONNECTED: 401,
-  SSO_EXPIRED: 401,
+  NEEDS_REAUTH: 401,
   UPSTREAM: 502,
   UNKNOWN: 500,
 };
@@ -65,9 +64,5 @@ export function thesisErrorResponse<T extends object>(
   );
 }
 
-export function unauthorizedResponse() {
-  return NextResponse.json(
-    { error: MESSAGES.NOT_CONNECTED, code: "NOT_CONNECTED" },
-    { status: 401 }
-  );
-}
+/** Chưa đăng nhập workspace: dùng mã chung UNAUTHENTICATED (khác NOT_CONNECTED = chưa liên kết HCMUT) */
+export { unauthenticatedResponse as unauthorizedResponse } from "@/lib/auth/require-user";

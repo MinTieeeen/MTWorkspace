@@ -14,12 +14,15 @@ import {
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
 import type { NormalizedTimetableItem } from "@/lib/mybk-timetable";
+import { googleLinkUrl, startGoogleGrant } from "@/lib/auth/links";
 
 interface GoogleAccountOption {
   id: string;
   email: string;
   accountType: string;
   isPrimary: boolean;
+  /** Quyền đã cấp: "gmail", "calendar" */
+  capabilities?: string[];
 }
 
 interface GoogleCalendarSyncModalProps {
@@ -57,8 +60,11 @@ export function GoogleCalendarSyncModal({
         const list: GoogleAccountOption[] = data?.user?.googleAccounts || [];
         setAccounts(list);
         if (list.length > 0) {
-          const hcmut = list.find((a) => a.accountType === "HCMUT");
-          setSelectedAccountId(hcmut ? hcmut.id : list[0].id);
+          // Ưu tiên tài khoản đã cấp quyền Lịch, rồi đến tài khoản HCMUT
+          const withCal = list.filter((a) => a.capabilities?.includes("calendar"));
+          const pool = withCal.length > 0 ? withCal : list;
+          const hcmut = pool.find((a) => a.accountType === "HCMUT");
+          setSelectedAccountId(hcmut ? hcmut.id : pool[0].id);
         }
       })
       .catch(() => {
@@ -85,6 +91,10 @@ export function GoogleCalendarSyncModal({
   const totalWeekSessions = scheduledItems.filter((item) =>
     item.activeWeeks.includes(selectedWeek)
   ).length;
+
+  const selectedAccount = accounts.find((a) => a.id === selectedAccountId);
+  // Tài khoản đang chọn chưa cấp quyền Google Calendar: nút chính chuyển thành "Cấp quyền Lịch"
+  const needsGrant = Boolean(selectedAccount && !selectedAccount.capabilities?.includes("calendar"));
 
   const handleSyncToGoogleCalendar = async () => {
     if (!selectedAccountId) return;
@@ -210,7 +220,7 @@ export function GoogleCalendarSyncModal({
                   Chưa liên kết Google
                 </span>
                 <a
-                  href="/api/auth/google?mode=login"
+                  href={googleLinkUrl()}
                   className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground"
                 >
                   <span>Kết nối</span>
@@ -251,6 +261,9 @@ export function GoogleCalendarSyncModal({
                         >
                           {acc.accountType === "HCMUT" ? "Bách Khoa" : "Cá nhân"}
                         </span>
+                        {!acc.capabilities?.includes("calendar") && (
+                          <span className="text-xs text-warning-fg">Chưa cấp quyền</span>
+                        )}
                         {isSelected && (
                           <Check className="h-3.5 w-3.5 text-primary" />
                         )}
@@ -266,11 +279,20 @@ export function GoogleCalendarSyncModal({
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
-              onClick={handleSyncToGoogleCalendar}
+              onClick={
+                needsGrant
+                  ? () => startGoogleGrant({ scopes: ["calendar"], accountId: selectedAccountId })
+                  : handleSyncToGoogleCalendar
+              }
               disabled={syncing || accounts.length === 0}
               className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
             >
-              {syncing ? (
+              {needsGrant ? (
+                <>
+                  <CalendarPlus className="h-4 w-4" />
+                  <span>Cấp quyền Lịch</span>
+                </>
+              ) : syncing ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>Đang thêm...</span>

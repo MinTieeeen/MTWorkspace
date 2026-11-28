@@ -28,3 +28,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Cache cũ của myBK (đã chuyển vào bảng MyBkCache)
+.mybk-*-cache.json

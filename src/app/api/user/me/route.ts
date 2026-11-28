@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { ConnActionError, unlinkGoogleAccount } from "@/lib/connections/registry";
+import { googleCapabilities } from "@/lib/connections/scopes";
 import {
   getSessionUserId,
   isGoogleOAuthConfigured,
@@ -30,13 +32,25 @@ export async function GET() {
             accountType: true,
             isPrimary: true,
             lastSyncedAt: true,
+            scope: true,
           },
         },
       },
     });
 
+    // Không trả chuỗi scope thô, chỉ trả quyền đã cấp
+    const safeUser = user
+      ? {
+          ...user,
+          googleAccounts: user.googleAccounts.map(({ scope, ...acc }) => ({
+            ...acc,
+            capabilities: googleCapabilities(scope),
+          })),
+        }
+      : null;
+
     return NextResponse.json({
-      user,
+      user: safeUser,
       isGoogleConfigured,
     });
   } catch {
@@ -48,23 +62,26 @@ export async function GET() {
   }
 }
 
+/** Route cũ, giữ để tương thích: dùng chung logic với DELETE /api/connections/google/[id] */
 export async function DELETE(request: NextRequest) {
   const userId = await getSessionUserId();
   if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { error: "Bạn cần đăng nhập để tiếp tục", code: "UNAUTHENTICATED" },
+      { status: 401 }
+    );
   }
-
   const accountId = request.nextUrl.searchParams.get("accountId");
   if (!accountId) {
     return NextResponse.json({ error: "Missing accountId" }, { status: 400 });
   }
-
-  await prisma.googleAccount.deleteMany({
-    where: {
-      id: accountId,
-      userId,
-    },
-  });
-
+  try {
+    await unlinkGoogleAccount(userId, accountId);
+  } catch (err) {
+    if (err instanceof ConnActionError) {
+      return NextResponse.json({ error: err.message, code: err.code }, { status: err.status });
+    }
+    throw err;
+  }
   return NextResponse.json({ success: true });
 }

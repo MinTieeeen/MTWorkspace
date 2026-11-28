@@ -1,13 +1,8 @@
 import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
 import { prisma } from "./prisma";
-import {
-  decryptCredential,
-  ensureValidMyBkJwt,
-  loginMyBkCasSso,
-  SWR_STALE_THRESHOLD_MS,
-} from "./mybk";
+import { readMyBkCache, writeMyBkCache, getMyBkAccountForUser } from "./mybk-cache";
+import type { TimetableCacheFile } from "./mybk-timetable";
+import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
 
 const MYBK_CTDT_OVERVIEW_API =
   "https://mybk.hcmut.edu.vn/api/share/ket-qua-hoc-tap/thong-tin-mo-ta-ctdt/v2?tuychon=VIEWONLINE";
@@ -15,11 +10,6 @@ const MYBK_CTDT_COURSES_API =
   "https://mybk.hcmut.edu.vn/api/share/ket-qua-hoc-tap/danh-sach-mon-hoc-ctdt/v2";
 const MYBK_CTDT_OUTSIDE_API =
   "https://mybk.hcmut.edu.vn/api/share/ket-qua-hoc-tap/danh-sach-mon-hoc-ngoai-/v2?tuychon=VIEW_CTDT_SINHVIEN";
-
-const CURRICULUM_CACHE_PATH = path.join(
-  process.cwd(),
-  ".mybk-curriculum-cache.json"
-);
 
 export interface CurriculumOverview {
   masv: string;
@@ -376,25 +366,12 @@ function generateTraceparent(): string {
   return `01-${traceId}-${spanId}-01`;
 }
 
-export async function readCurriculumCache(): Promise<CurriculumCacheFile | null> {
-  try {
-    const raw = await fs.readFile(CURRICULUM_CACHE_PATH, "utf8");
-    return JSON.parse(raw) as CurriculumCacheFile;
-  } catch {
-    return null;
-  }
+export function readCurriculumCache(studentId: string | null | undefined) {
+  return readMyBkCache<CurriculumCacheFile>(studentId, "CURRICULUM");
 }
 
-export async function writeCurriculumCache(data: CurriculumCacheFile) {
-  try {
-    await fs.writeFile(
-      CURRICULUM_CACHE_PATH,
-      JSON.stringify(data, null, 2),
-      "utf8"
-    );
-  } catch {
-    // ignore
-  }
+export function writeCurriculumCache(studentId: string, data: CurriculumCacheFile) {
+  return writeMyBkCache(studentId, "CURRICULUM", data);
 }
 
 export async function fetchMyBkCurriculumFromApi(
@@ -481,11 +458,8 @@ async function getCurrentTimetableCreditMap(
 
   if (creditByCode.size === 0) {
     try {
-      const tkbCacheRaw = await fs.readFile(
-        path.join(process.cwd(), ".mybk-timetable-cache.json"),
-        "utf8"
-      );
-      const tkbCache = JSON.parse(tkbCacheRaw);
+      const tkbCache = await readMyBkCache<TimetableCacheFile>(studentId, "TIMETABLE");
+      if (!tkbCache) throw new Error("NO_TIMETABLE_CACHE");
       semesterCode = tkbCache.currentSemesterCode || "20261";
       const list = tkbCache?.schedulesBySemester?.[semesterCode] || [];
       for (const raw of list) {
@@ -508,7 +482,7 @@ export async function upsertCurriculumToPostgres(
   outsideCourses: RawMyBkOutsideCourse[]
 ) {
   const nowIso = new Date().toISOString();
-  await writeCurriculumCache({
+  await writeCurriculumCache(studentId, {
     connected: true,
     studentId,
     lastSyncedAt: nowIso,
@@ -615,9 +589,12 @@ export async function upsertCurriculumToPostgres(
   }
 }
 
-export async function getStoredCurriculumProgress(): Promise<CurriculumProgressPayload> {
-  const cached = await readCurriculumCache();
-  const studentId = cached?.studentId || "2313425";
+export async function getStoredCurriculumProgress(
+  userId: string
+): Promise<CurriculumProgressPayload> {
+  const owned = await getMyBkAccountForUser(userId).catch(() => null);
+  const cached = owned ? await readCurriculumCache(owned.studentId) : null;
+  const studentId = owned?.studentId ?? "";
   const { semesterCode, creditByCode } =
     await getCurrentTimetableCreditMap(studentId);
   const currentSemCodes = new Set<string>(creditByCode.keys());
@@ -629,10 +606,12 @@ export async function getStoredCurriculumProgress(): Promise<CurriculumProgressP
   let lastSyncedAt = cached?.lastSyncedAt || null;
 
   try {
-    const account = await prisma.myBkAccount.findFirst({
-      orderBy: { updatedAt: "desc" },
-      include: { curriculumItems: true },
-    });
+    const account = !owned
+      ? null
+      : await prisma.myBkAccount.findUnique({
+          where: { studentId: owned.studentId },
+          include: { curriculumItems: true },
+        });
 
     if (account) {
       if (account.curriculumItems.length === 0 && rawItems.length > 0) {
@@ -699,8 +678,8 @@ export async function getStoredCurriculumProgress(): Promise<CurriculumProgressP
   }
 
   return {
-    connected: Boolean(overview || rawItems.length > 0),
-    studentId,
+    connected: Boolean(owned),
+    studentId: studentId || null,
     isStale,
     lastSyncedAt,
     currentSemesterCode: semesterCode,
@@ -713,26 +692,22 @@ export async function getStoredCurriculumProgress(): Promise<CurriculumProgressP
   };
 }
 
-export async function revalidateCurriculumFromMyBk(force = false) {
-  const account = await prisma.myBkAccount
-    .findFirst({ orderBy: { updatedAt: "desc" } })
-    .catch(() => null);
+export async function revalidateCurriculumFromMyBk(userId: string, force = false) {
+  const account = await getMyBkAccountForUser(userId).catch(() => null);
 
   if (!account) {
-    return getStoredCurriculumProgress();
+    return getStoredCurriculumProgress(userId);
   }
 
-  const cached = await readCurriculumCache();
+  const cached = await readCurriculumCache(account.studentId);
   const syncedMs = cached?.lastSyncedAt
     ? new Date(cached.lastSyncedAt).getTime()
     : 0;
   if (!force && Date.now() - syncedMs <= SWR_STALE_THRESHOLD_MS && cached) {
-    return getStoredCurriculumProgress();
+    return getStoredCurriculumProgress(userId);
   }
 
-  const { jwtToken } = await ensureValidMyBkJwt(account);
-
-  try {
+  await withMyBkJwt(account, async (jwtToken) => {
     const fresh = await fetchMyBkCurriculumFromApi(jwtToken, account.studentId);
     await upsertCurriculumToPostgres(
       account.studentId,
@@ -740,27 +715,7 @@ export async function revalidateCurriculumFromMyBk(force = false) {
       fresh.rawItems,
       fresh.outsideCourses
     );
-  } catch {
-    if (account.ssoUsername && account.encryptedPassword) {
-      const plainPassword = decryptCredential(account.encryptedPassword);
-      if (plainPassword) {
-        const freshSso = await loginMyBkCasSso(
-          account.ssoUsername,
-          plainPassword
-        );
-        const fresh = await fetchMyBkCurriculumFromApi(
-          freshSso.jwtToken,
-          account.studentId
-        );
-        await upsertCurriculumToPostgres(
-          account.studentId,
-          fresh.overview,
-          fresh.rawItems,
-          fresh.outsideCourses
-        );
-      }
-    }
-  }
+  });
 
-  return getStoredCurriculumProgress();
+  return getStoredCurriculumProgress(userId);
 }

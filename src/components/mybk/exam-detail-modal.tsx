@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { CalendarPlus, CheckCircle2, Info, X } from "lucide-react";
+import { CheckCircle2, Info, X } from "lucide-react";
 import { Modal, useRetained } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { ExamCountdown } from "@/components/mybk/exam-countdown";
@@ -17,6 +17,7 @@ import {
   padTime,
   relativeDayLabel,
 } from "@/lib/format";
+import { GoogleCalendarLink, MyBkFooter, MyBkUpdated } from "@/components/mybk/mybk-source";
 
 interface ExamDetailModalProps {
   open: boolean;
@@ -146,10 +147,13 @@ export function ExamDetailModal({
           <h2 className="font-display text-xl font-bold leading-snug tracking-tight text-foreground">
             {item.subjectName}
           </h2>
-          <p className="mt-1 font-mono text-xs text-muted-foreground">
-            {item.subjectCode} · {item.numOfCredits} TC
-            {item.classGroup && ` · Nhóm ${item.classGroup}`}
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <p className="font-mono text-xs text-muted-foreground">
+              {item.subjectCode} · {item.numOfCredits} TC
+              {item.classGroup && ` · Nhóm ${item.classGroup}`}
+            </p>
+            {!done && <GoogleCalendarLink href={buildGoogleCalendarExamUrl(item)} />}
+          </div>
         </div>
         <button
           type="button"
@@ -258,31 +262,10 @@ export function ExamDetailModal({
             </ul>
           </section>
         )}
+        <MyBkUpdated at={item.lastUpdatedTime} />
       </div>
 
-      {/* ===== Chân modal: học kỳ · cập nhật · hành động chính ===== */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-6 py-3">
-        <p className="text-xs text-muted-foreground">
-          {item.semesterYearName}
-          {item.lastUpdatedTime && (
-            <span className="font-mono">
-              {" "}
-              · cập nhật {item.lastUpdatedTime.slice(0, 16).replace("T", " ")}
-            </span>
-          )}
-        </p>
-        {!done && (
-          <a
-            href={buildGoogleCalendarExamUrl(item)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            <CalendarPlus className="h-4 w-4" />
-            Thêm vào Google Calendar
-          </a>
-        )}
-      </div>
+      <MyBkFooter />
     </Modal>
   );
 }

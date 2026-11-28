@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   FileCheck2,
   Moon,
+  PlugZap,
   Search,
   type LucideIcon,
 } from "lucide-react";
@@ -135,6 +136,15 @@ export function CommandPalette() {
         icon: Moon,
         search: normalizeSearch("doi giao dien sang toi dark light theme"),
         run: toggleTheme,
+      },
+      {
+        id: "act-connections",
+        group: "Thao tác",
+        label: "Kết nối tài khoản",
+        sub: "Google, myBK, hệ thống đồ án",
+        icon: PlugZap,
+        search: normalizeSearch("ket noi tai khoan google mybk sso hcmut do an lien ket connections settings cai dat"),
+        run: () => router.push("/settings/connections"),
       },
     ];
 

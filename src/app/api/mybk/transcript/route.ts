@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUserId } from "@/lib/auth/require-user";
 import { errorResponse } from "@/lib/api-error";
 import {
   backgroundRevalidateMyBkTranscript,
@@ -6,27 +7,31 @@ import {
 } from "@/lib/mybk";
 
 export async function GET(request: NextRequest) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   const revalidate = request.nextUrl.searchParams.get("revalidate") === "1";
   const force = request.nextUrl.searchParams.get("force") === "1";
 
   if (revalidate) {
     try {
-      const fresh = await backgroundRevalidateMyBkTranscript(force);
+      const fresh = await backgroundRevalidateMyBkTranscript(auth.userId, force);
       return NextResponse.json(fresh);
     } catch (error) {
       // Offline / bảo trì: trả dữ liệu đã lưu kèm cảnh báo + mã lỗi để giao diện báo đúng
-      const fallback = await getStoredMyBkTranscript().catch(() => null);
+      const fallback = await getStoredMyBkTranscript(auth.userId).catch(() => null);
       return errorResponse(error, fallback);
     }
   }
 
-  const payload = await getStoredMyBkTranscript();
+  const payload = await getStoredMyBkTranscript(auth.userId);
   return NextResponse.json(payload);
 }
 
 export async function POST() {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
-    const payload = await backgroundRevalidateMyBkTranscript(true);
+    const payload = await backgroundRevalidateMyBkTranscript(auth.userId, true);
     return NextResponse.json(payload);
   } catch (err) {
     return NextResponse.json(

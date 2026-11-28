@@ -17,6 +17,7 @@ model User {
   updatedAt    DateTime        @updatedAt
 
   googleAccounts GoogleAccount[]
+  myBkAccount    MyBkAccount?
 }
 
 model GoogleAccount {
@@ -44,6 +45,14 @@ model GoogleAccount {
 model MyBkAccount {
   id                String    @id @default(cuid())
   studentId         String    @unique
+  /// Người dùng workspace sở hữu tài khoản myBK này (mỗi người tối đa một)
+  userId            String?   @unique
+  /// Công tắc "Đồng bộ nền": có lưu mật khẩu SSO (mã hóa) để tự đăng nhập lại hay không
+  storePassword     Boolean   @default(false)
+  authState         String    @default("OK") // OK | NEEDS_REAUTH | BACKOFF
+  authFailCount     Int       @default(0)
+  lastError         String?   // chỉ lưu mã lỗi
+  nextAttemptAt     DateTime?
   sinhVienId        Int?
   ssoUsername       String?
   encryptedPassword String?   @db.Text
@@ -62,6 +71,23 @@ model MyBkAccount {
   examItems       AcademicExamItem[]
   curriculumItems AcademicCurriculumItem[]
   notifications   AcademicSyncNotification[]
+  caches          MyBkCache[]
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+/// Dữ liệu phụ của myBK theo từng MSSV (danh sách học kỳ, dữ liệu thô từng học kỳ, ghi chú...).
+/// Thay cho các file .mybk-*-cache.json dùng chung trước đây.
+model MyBkCache {
+  id        String   @id @default(cuid())
+  studentId String
+  kind      String   // TRANSCRIPT | TIMETABLE | EXAMS | CURRICULUM
+  dataJson  String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  account MyBkAccount @relation(fields: [studentId], references: [studentId], onDelete: Cascade)
+
+  @@unique([studentId, kind])
 }
 
 model AcademicSemester {

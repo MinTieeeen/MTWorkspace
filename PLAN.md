@@ -177,6 +177,12 @@ Quản lý đồ án chuyên ngành trong một chỗ: **phản chiếu (chỉ �
 
 Chi tiết, kết quả khảo sát kết nối, mô hình dữ liệu và lộ trình: xem **`THESIS_PLAN.md`**.
 
+### Phân hệ 8: Đăng nhập & Kết nối tài khoản
+
+Một trang đăng nhập chung (Google là cổng duy nhất) và một **trung tâm kết nối** quản lý mọi tài khoản tích hợp: các tài khoản Google (Gmail, Lịch, quyền cấp tăng dần), myBK qua SSO HCMUT (modal mang nhận diện HCMUT, mặc định không lưu mật khẩu), hệ thống đồ án (kế thừa Google HCMUT). Hỗ trợ **nhiều người dùng**, tách dữ liệu chặt theo người dùng; mã lỗi và trạng thái kết nối thống nhất cho mọi trang.
+
+Hiện trạng, lỗ hổng, thiết kế và lộ trình P0–P7: xem **`CONNECTIONS_PLAN.md`**.
+
 ---
 
 ## 3. Kiến Trúc Kỹ Thuật & Công Nghệ Đã Chốt (Confirmed Tech Stack)

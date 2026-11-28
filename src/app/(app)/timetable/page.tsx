@@ -11,7 +11,6 @@ import {
   FolderKanban,
   Layers,
   MapPin,
-  RefreshCw,
   User,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -23,7 +22,6 @@ import { useRetained } from "@/components/ui/modal";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { TimetableSkeleton } from "@/components/ui/skeleton";
 import {
-  ConnectPrompt,
   EmptyState,
   ErrorState,
   StaleBanner,
@@ -48,6 +46,8 @@ import {
 import { buildTimetableIcs, downloadIcs, isScheduledItem } from "@/lib/ics";
 import { SUBJECT_COLOR_STYLES, buildSubjectColorMap } from "@/lib/subject-colors";
 import { useMybkResource, type ResourcePayload } from "@/lib/use-mybk-resource";
+import { ConnectionPrompt } from "@/components/connections/connection-gate";
+import { MyBkSyncControls } from "@/components/mybk/sync-controls";
 
 type ViewMode = "WEEK" | "SUBJECTS";
 
@@ -406,20 +406,11 @@ export default function TimetablePage() {
             onRetry={timetable.retry}
           />
         ) : (
-          <ConnectPrompt
-            expired={expired}
-            title={
-              expired
-                ? "Phiên đăng nhập myBK đã hết hạn"
-                : "Chưa kết nối myBK"
-            }
-            description={
-              expired
-                ? "Đăng nhập lại để cập nhật thời khóa biểu."
-                : "Kết nối tài khoản để xem thời khóa biểu của bạn."
-            }
-            actionLabel={expired ? "Đăng nhập lại" : "Kết nối myBK"}
-            onConnect={() => setConnectOpen(true)}
+          <ConnectionPrompt
+            provider="MYBK"
+            state={expired ? "NEEDS_REAUTH" : "NOT_CONNECTED"}
+            what="thời khóa biểu"
+            onAction={() => setConnectOpen(true)}
           />
         )}
         <MyBkConnectModal
@@ -490,18 +481,12 @@ export default function TimetablePage() {
               <CalendarPlus className="h-4 w-4" />
               Xuất lịch
             </Button>
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={handleRefresh}
-              disabled={refreshing}
-              aria-label="Làm mới từ myBK"
-              title="Làm mới từ myBK"
-            >
-              <RefreshCw
-                className={cn("h-4 w-4", (refreshing || timetable.refreshing) && "animate-spin")}
-              />
-            </Button>
+            <MyBkSyncControls
+              lastSyncedAt={timetable.lastSyncedAt}
+              refreshing={refreshing || timetable.refreshing}
+              failed={timetable.isStale}
+              onRefresh={handleRefresh}
+            />
           </div>
         </div>
 

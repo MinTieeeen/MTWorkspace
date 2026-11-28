@@ -42,6 +42,8 @@ export interface ResourceState<T> {
   error: string | null;
   /** Đang đồng bộ ngầm, không chặn giao diện */
   refreshing: boolean;
+  /** Chưa có hoặc đã hết phiên đăng nhập workspace (mã UNAUTHENTICATED): cần đăng nhập Google lại */
+  authRequired: boolean;
   retry: () => void;
   /** `force` = bỏ qua cache phía server và hỏi lại myBK */
   refresh: (force?: boolean) => Promise<boolean>;
@@ -82,6 +84,7 @@ export function useMybkResource<T extends ResourcePayload>({
   const [error, setError] = useState<string | null>(null);
   const [isStale, setIsStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [authRequired, setAuthRequired] = useState(false);
 
   const reqId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -94,6 +97,7 @@ export function useMybkResource<T extends ResourcePayload>({
   const apply = useCallback(
     (key: string, res: Response, json: T | null): boolean => {
       if (res.ok && json) {
+        setAuthRequired(false);
         cache.set(key, json);
         setData(json);
         setError(json.warning ?? null);
@@ -111,10 +115,19 @@ export function useMybkResource<T extends ResourcePayload>({
       }
 
       const code = json?.code;
+      if (code === "UNAUTHENTICATED") {
+        // Hết phiên workspace: không hiện dữ liệu đã lưu của phiên cũ nữa
+        cache.delete(key);
+        setAuthRequired(true);
+        setError("Bạn cần đăng nhập Google để dùng workspace");
+        setStatus("error");
+        return false;
+      }
       const message = json?.error || `Lỗi máy chủ (${res.status})`;
       setError(message);
       if (code === "NOT_CONNECTED") setStatus("not-connected");
-      else if (code === "SSO_EXPIRED") setStatus("sso-expired");
+      // NEEDS_REAUTH: mã mới; SSO_EXPIRED: mã cũ (giữ tương thích)
+      else if (code === "NEEDS_REAUTH" || code === "SSO_EXPIRED") setStatus("sso-expired");
       else if (dataRef.current) {
         // Còn dữ liệu cũ: giữ lại và báo là dữ liệu đã lưu
         setIsStale(true);
@@ -220,6 +233,7 @@ export function useMybkResource<T extends ResourcePayload>({
     lastSyncedAt: data?.lastSyncedAt ?? null,
     error,
     refreshing,
+    authRequired,
     retry,
     refresh,
   };

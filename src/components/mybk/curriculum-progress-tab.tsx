@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { Collapse } from "@/components/ui/collapse";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  ConnectPrompt,
   EmptyState,
   ErrorState,
   StaleBanner,
@@ -38,6 +37,7 @@ import type {
 } from "@/lib/mybk-curriculum";
 import type { NormalizedTimetableItem } from "@/lib/mybk-timetable";
 import type { NormalizedExamItem } from "@/lib/mybk-exams";
+import { ConnectionPrompt } from "@/components/connections/connection-gate";
 
 interface CurriculumProgressTabProps {
   transcriptCourses: TranscriptAttemptSummary[];
@@ -279,16 +279,11 @@ export function CurriculumProgressTab({
   if (cur.status === "not-connected" || cur.status === "sso-expired") {
     const expired = cur.status === "sso-expired";
     return (
-      <ConnectPrompt
-        expired={expired}
-        title={expired ? "Phiên đăng nhập myBK đã hết hạn" : "Chưa kết nối myBK"}
-        description={
-          expired
-            ? "Đăng nhập lại để cập nhật chương trình đào tạo."
-            : "Kết nối tài khoản để xem tiến độ theo chương trình đào tạo."
-        }
-        actionLabel={expired ? "Đăng nhập lại" : "Kết nối myBK"}
-        onConnect={() => onConnect?.()}
+      <ConnectionPrompt
+        provider="MYBK"
+        state={expired ? "NEEDS_REAUTH" : "NOT_CONNECTED"}
+        what="chương trình đào tạo"
+        onAction={() => onConnect?.()}
       />
     );
   }

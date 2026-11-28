@@ -22,6 +22,7 @@ import {
   gmailThreadUrl,
 } from "@/lib/gmail-ui";
 import { cn } from "@/lib/utils";
+import { startGoogleGrant, startGoogleLink } from "@/lib/auth/links";
 
 interface GmailMessageItem {
   id: string;
@@ -53,6 +54,8 @@ export function GmailInboxWidget() {
   const [initialLoaded, setInitialLoaded] = useState(false);
   const [filter, setFilter] = useState<WidgetFilter>("INBOX");
   const [apiErrors, setApiErrors] = useState<string[]>([]);
+  const [missingGmail, setMissingGmail] = useState(false);
+  const [grantAccountId, setGrantAccountId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const fetchMessages = useCallback(async () => {
@@ -72,6 +75,8 @@ export function GmailInboxWidget() {
       if (!res.ok) throw new Error(String(res.status));
       const data = await res.json();
       setAuthenticated(Boolean(data.authenticated));
+      setMissingGmail(Boolean(data.missingScope));
+      setGrantAccountId(data.withoutGmail?.[0]?.id ?? null);
       setMessages(data.messages || []);
       if (data.apiErrors) setApiErrors(data.apiErrors);
     } catch {
@@ -203,10 +208,16 @@ export function GmailInboxWidget() {
           className="rounded-none border-0 py-10"
           title="Chưa kết nối Gmail"
           description="Đăng nhập Google để xem thư mới ngay tại đây."
-          actionLabel="Đăng nhập Google"
-          onConnect={() => {
-            window.location.href = "/api/auth/google?mode=login";
-          }}
+          actionLabel="Liên kết Google"
+          onConnect={() => startGoogleLink()}
+        />
+      ) : missingGmail ? (
+        <ConnectPrompt
+          className="rounded-none border-0 py-10"
+          title="Cấp quyền Gmail"
+          description="Cho phép workspace đọc hộp thư Gmail của bạn. Google chỉ hỏi thêm quyền này, không cần đăng nhập lại."
+          actionLabel="Cấp quyền Gmail"
+          onConnect={() => startGoogleGrant({ scopes: ["gmail"], accountId: grantAccountId ?? undefined })}
         />
       ) : error ? (
         <ErrorState

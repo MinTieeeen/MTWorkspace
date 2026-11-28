@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { requireUserId } from "@/lib/auth/require-user";
 import { errorResponse } from "@/lib/api-error";
+import { ensureFirstSync } from "@/lib/connections/mybk-connection";
 import {
   ExamPrepStatus,
   getStoredExams,
@@ -8,6 +10,8 @@ import {
 } from "@/lib/mybk-exams";
 
 export async function GET(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   const { searchParams } = new URL(request.url);
   const semesterYear = searchParams.get("semesterYear") || undefined;
   const revalidate = searchParams.get("revalidate") === "1";
@@ -17,16 +21,20 @@ export async function GET(request: Request) {
     if (revalidate || force) {
       const targetSem =
         semesterYear ||
-        (await getStoredExams()).selectedSemesterCode ||
+        (await getStoredExams(auth.userId)).selectedSemesterCode ||
         "20261";
-      const data = await revalidateExamsFromMyBk(targetSem, force);
+      const data = await revalidateExamsFromMyBk(auth.userId, targetSem, force);
       return NextResponse.json(data);
     }
 
-    const data = await getStoredExams(semesterYear);
+    let data = await getStoredExams(auth.userId, semesterYear);
+    // Đã nối myBK nhưng chưa từng tải (vd vừa kết nối, hoặc sau khi reset dữ liệu): đồng bộ lần đầu
+    if (!semesterYear && (await ensureFirstSync(auth.userId, data))) {
+      data = await getStoredExams(auth.userId);
+    }
     return NextResponse.json(data);
   } catch (error) {
-    const fallback = await getStoredExams(semesterYear).catch(() => null);
+    const fallback = await getStoredExams(auth.userId, semesterYear).catch(() => null);
     return errorResponse(
       error,
       fallback && fallback.items.length > 0
@@ -37,6 +45,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
     const body = await request.json();
 
@@ -53,6 +63,7 @@ export async function POST(request: Request) {
         body.personalNote !== undefined ? String(body.personalNote) : undefined;
 
       await updateExamPrepAndNote({
+        userId: auth.userId,
         examId,
         prepStatus,
         personalNote,
@@ -67,7 +78,7 @@ export async function POST(request: Request) {
     }
 
     const semesterYear = String(body?.semesterYear || "20261").trim();
-    const data = await revalidateExamsFromMyBk(semesterYear, true);
+    const data = await revalidateExamsFromMyBk(auth.userId, semesterYear, true);
     return NextResponse.json(data);
   } catch (error) {
     const message =

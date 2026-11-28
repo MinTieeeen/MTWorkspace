@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireUserId } from "@/lib/auth/require-user";
 import { prisma } from "@/lib/prisma";
+import { getMyBkAccountForUser } from "@/lib/mybk-cache";
 import {
   ComponentScoreItem,
   getStoredMyBkTranscript,
@@ -8,10 +10,12 @@ import {
 } from "@/lib/mybk";
 
 export async function GET(request: NextRequest) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   const maHocKy = request.nextUrl.searchParams.get("maHocKy") || "";
   const maMonHoc = request.nextUrl.searchParams.get("maMonHoc") || "";
 
-  const transcript = await getStoredMyBkTranscript();
+  const transcript = await getStoredMyBkTranscript(auth.userId);
 
   const course = transcript.courses.find(
     (c) =>
@@ -45,6 +49,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
     const body = await request.json();
     const { maHocKy, maMonHoc, componentScores } = body as {
@@ -60,7 +66,14 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const cached = await readLocalCache();
+    const account = await getMyBkAccountForUser(auth.userId);
+    if (!account) {
+      return NextResponse.json(
+        { error: "Chưa kết nối tài khoản myBK", code: "NOT_CONNECTED" },
+        { status: 401 }
+      );
+    }
+    const cached = await readLocalCache(account.studentId);
     if (cached) {
       cached.courses = cached.courses.map((c) => {
         if (
@@ -77,6 +90,7 @@ export async function POST(request: NextRequest) {
     try {
       await prisma.academicCourseGrade.updateMany({
         where: {
+          studentId: account.studentId,
           maHocKy: String(maHocKy),
           maMonHoc: String(maMonHoc),
         },

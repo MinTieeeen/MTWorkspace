@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { hasCapability } from "@/lib/connections/scopes";
 import {
   getSessionUserId,
   getValidAccessToken,
@@ -85,6 +86,12 @@ export async function GET(
 
     if (!account) {
       return NextResponse.json({ error: "Account not found" }, { status: 404 });
+    }
+    if (!hasCapability(account.scope, "gmail")) {
+      return NextResponse.json(
+        { error: "Tài khoản này chưa cấp quyền Gmail cho workspace", code: "MISSING_SCOPE" },
+        { status: 403 }
+      );
     }
 
     const accessToken = await getValidAccessToken(account.id);

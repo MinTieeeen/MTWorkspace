@@ -1,23 +1,12 @@
 import crypto from "crypto";
-import fs from "fs/promises";
-import path from "path";
 import { prisma } from "./prisma";
-import {
-  decryptCredential,
-  ensureValidMyBkJwt,
-  loginMyBkCasSso,
-  SWR_STALE_THRESHOLD_MS,
-} from "./mybk";
+import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
 
 const MYBK_SEMESTER_SHORT_API =
   "https://mybk.hcmut.edu.vn/api/v1/semester-year/short?null";
 const MYBK_STUDENT_SCHEDULE_API =
   "https://mybk.hcmut.edu.vn/api/v1/student/schedule";
-
-const TIMETABLE_CACHE_PATH = path.join(
-  process.cwd(),
-  ".mybk-timetable-cache.json"
-);
 
 export interface RawMyBkSemesterOption {
   id: number;
@@ -112,7 +101,7 @@ export interface NormalizedTimetableItem {
   courseNote: string | null;
 }
 
-interface TimetableCacheFile {
+export interface TimetableCacheFile {
   connected: boolean;
   studentId: string;
   sinhVienId: number;
@@ -235,7 +224,7 @@ export function normalizeRawScheduleItem(
 
   return {
     scheduleId: Number(raw.id),
-    studentId: String(raw.mssv || "2313425"),
+    studentId: String(raw.mssv || ""),
     semesterYearCode: String(raw.semesterYearCode || "20261"),
     semesterYearName: String(
       raw.semesterYearName || "Học kỳ 1 Năm học 2026 - 2027"
@@ -316,25 +305,12 @@ function generateTraceparent(): string {
   return `01-${traceId}-${spanId}-01`;
 }
 
-export async function readTimetableCache(): Promise<TimetableCacheFile | null> {
-  try {
-    const raw = await fs.readFile(TIMETABLE_CACHE_PATH, "utf8");
-    return JSON.parse(raw) as TimetableCacheFile;
-  } catch {
-    return null;
-  }
+export function readTimetableCache(studentId: string | null | undefined) {
+  return readMyBkCache<TimetableCacheFile>(studentId, "TIMETABLE");
 }
 
-export async function writeTimetableCache(data: TimetableCacheFile) {
-  try {
-    await fs.writeFile(
-      TIMETABLE_CACHE_PATH,
-      JSON.stringify(data, null, 2),
-      "utf8"
-    );
-  } catch {
-    // ignore
-  }
+export function writeTimetableCache(studentId: string, data: TimetableCacheFile) {
+  return writeMyBkCache(studentId, "TIMETABLE", data);
 }
 
 export function filterRelevantSemesters(
@@ -417,7 +393,7 @@ export async function upsertTimetableItemsToPostgres(
   rawItems: RawMyBkScheduleItem[],
   semesters?: RawMyBkSemesterOption[]
 ): Promise<NormalizedTimetableItem[]> {
-  const cached = await readTimetableCache();
+  const cached = await readTimetableCache(studentId);
   const notesMap = new Map<string, string>(
     Object.entries(cached?.courseNotes || {})
   );
@@ -463,7 +439,7 @@ export async function upsertTimetableItemsToPostgres(
     },
     courseNotes: Object.fromEntries(notesMap.entries()),
   };
-  await writeTimetableCache(nextCache);
+  await writeTimetableCache(studentId, nextCache);
 
   // Clean up any stale duplicate rows in PostgreSQL for this semester before upserting
   try {
@@ -556,7 +532,7 @@ export async function upsertTimetableItemsToPostgres(
   return normalized;
 }
 
-export async function getStoredTimetable(semesterYear?: string): Promise<{
+export async function getStoredTimetable(userId: string, semesterYear?: string): Promise<{
   connected: boolean;
   studentId: string | null;
   hasAutoSso: boolean;
@@ -567,7 +543,8 @@ export async function getStoredTimetable(semesterYear?: string): Promise<{
   semesters: RawMyBkSemesterOption[];
   items: NormalizedTimetableItem[];
 }> {
-  const cached = await readTimetableCache();
+  const account = await getMyBkAccountForUser(userId).catch(() => null);
+  const cached = account ? await readTimetableCache(account.studentId) : null;
   const currentSemesterCode =
     cached?.semesters?.find((s) => s.isCurrent)?.code.toString() ||
     cached?.currentSemesterCode ||
@@ -575,10 +552,6 @@ export async function getStoredTimetable(semesterYear?: string): Promise<{
   const targetSemester = semesterYear || currentSemesterCode;
 
   try {
-    const account = await prisma.myBkAccount.findFirst({
-      orderBy: { updatedAt: "desc" },
-    });
-
     if (account) {
       let dbItems = await prisma.academicTimetableItem.findMany({
         where: {
@@ -648,7 +621,7 @@ export async function getStoredTimetable(semesterYear?: string): Promise<{
           connected: true,
           studentId: account.studentId,
           hasAutoSso: Boolean(
-            account.ssoUsername && account.encryptedPassword
+            account.storePassword && account.ssoUsername && account.encryptedPassword
           ),
           isStale: Date.now() - lastSyncedMs > SWR_STALE_THRESHOLD_MS,
           lastSyncedAt:
@@ -670,8 +643,8 @@ export async function getStoredTimetable(semesterYear?: string): Promise<{
   );
   const notes = cached?.courseNotes || {};
   return {
-    connected: Boolean(cached?.connected),
-    studentId: cached?.studentId || "2313425",
+    connected: Boolean(account),
+    studentId: account?.studentId ?? null,
     hasAutoSso: false,
     isStale: false,
     lastSyncedAt: cached?.lastSyncedAt || null,
@@ -688,76 +661,50 @@ export async function getStoredTimetable(semesterYear?: string): Promise<{
 }
 
 export async function revalidateTimetableFromMyBk(
+  userId: string,
   semesterYear: string,
   force = false
 ) {
-  const account = await prisma.myBkAccount
-    .findFirst({ orderBy: { updatedAt: "desc" } })
-    .catch(() => null);
+  const account = await getMyBkAccountForUser(userId).catch(() => null);
 
   if (!account) {
-    return getStoredTimetable(semesterYear);
+    return getStoredTimetable(userId, semesterYear);
   }
 
   const sinhVienId = account.sinhVienId || 211441;
-  const { jwtToken } = await ensureValidMyBkJwt(account);
-
-  try {
+  await withMyBkJwt(account, async (jwtToken) => {
     const { semesters, items } = await fetchMyBkTimetableFromApi({
       jwtToken,
       sinhVienId,
       semesterYear,
     });
     if (items.length > 0 || force) {
-      await upsertTimetableItemsToPostgres(
-        account.studentId,
-        semesterYear,
-        items,
-        semesters
-      );
+      await upsertTimetableItemsToPostgres(account.studentId, semesterYear, items, semesters);
     }
-  } catch {
-    if (account.ssoUsername && account.encryptedPassword) {
-      const plainPassword = decryptCredential(account.encryptedPassword);
-      if (plainPassword) {
-        const freshSso = await loginMyBkCasSso(
-          account.ssoUsername,
-          plainPassword
-        );
-        const { semesters, items } = await fetchMyBkTimetableFromApi({
-          jwtToken: freshSso.jwtToken,
-          sinhVienId,
-          semesterYear,
-        });
-        await upsertTimetableItemsToPostgres(
-          account.studentId,
-          semesterYear,
-          items,
-          semesters
-        );
-      }
-    }
-  }
+  });
 
-  return getStoredTimetable(semesterYear);
+  return getStoredTimetable(userId, semesterYear);
 }
 
 export async function saveCourseQuickNote(
+  userId: string,
   subjectCode: string,
   courseNote: string
 ) {
-  const cached = await readTimetableCache();
+  const account = await getMyBkAccountForUser(userId);
+  if (!account) throw new Error("NOT_CONNECTED");
+  const cached = await readTimetableCache(account.studentId);
   if (cached) {
     cached.courseNotes = {
       ...(cached.courseNotes || {}),
       [subjectCode]: courseNote,
     };
-    await writeTimetableCache(cached);
+    await writeTimetableCache(account.studentId, cached);
   }
 
   try {
     await prisma.academicTimetableItem.updateMany({
-      where: { subjectCode },
+      where: { subjectCode, studentId: account.studentId },
       data: { courseNote },
     });
   } catch {

@@ -2,9 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, IBM_Plex_Mono, Mona_Sans } from "next/font/google";
 import "./globals.css";
 import { BRAND } from "@/lib/brand";
-import { Dock } from "@/components/layout/dock";
-import { CommandPalette } from "@/components/layout/command-palette";
-import { Header } from "@/components/layout/header";
 import { ToastViewport } from "@/components/ui/toast";
 import { RouteProgress } from "@/components/layout/route-progress";
 
@@ -61,15 +58,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-screen bg-background font-sans text-foreground selection:bg-primary/20">
         <RouteProgress />
-        <div className="flex h-screen flex-col overflow-hidden">
-          <Header />
-          {/* pb-28: chừa chỗ cho dock nổi ở cạnh dưới */}
-          <main className="flex-1 overflow-y-auto px-4 pb-28 pt-6 sm:px-6">
-            {children}
-          </main>
-        </div>
-        <Dock />
-        <CommandPalette />
+        {children}
         <ToastViewport />
       </body>
     </html>

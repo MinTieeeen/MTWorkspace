@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getValidAccessToken } from "@/lib/google-auth";
+import { requireUserId } from "@/lib/auth/require-user";
+import { accountHasCapability, getOwnedAccessToken } from "@/lib/google-auth";
 import { getStoredExams, NormalizedExamItem } from "@/lib/mybk-exams";
 import { formatCampus } from "@/lib/format";
 
@@ -65,6 +66,8 @@ function buildExamCalendarEvent(item: NormalizedExamItem) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
     const body = (await request.json()) as SyncExamsRequestBody;
     const {
@@ -81,8 +84,21 @@ export async function POST(request: Request) {
       );
     }
 
-    const accessToken = await getValidAccessToken(accountId);
-    const examData = await getStoredExams(semesterYearCode);
+    const canUseCalendar = await accountHasCapability(auth.userId, accountId, "calendar");
+    if (canUseCalendar === false) {
+      return NextResponse.json(
+        { error: "Tài khoản này chưa cấp quyền Google Calendar cho workspace", code: "MISSING_SCOPE" },
+        { status: 403 }
+      );
+    }
+    const accessToken = await getOwnedAccessToken(auth.userId, accountId);
+    if (!accessToken) {
+      return NextResponse.json(
+        { error: "Không tìm thấy tài khoản Google này trong workspace của bạn" },
+        { status: 404 }
+      );
+    }
+    const examData = await getStoredExams(auth.userId, semesterYearCode);
     const todayIso = new Date().toISOString().slice(0, 10);
 
     let targetItems = examData.items.filter((i) => Boolean(i.examDate));

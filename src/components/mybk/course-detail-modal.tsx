@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Modal, useRetained } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,6 +12,7 @@ import {
   letterToGpa4,
 } from "@/lib/grades";
 import { cn } from "@/lib/utils";
+import { MyBkFooter, MyBkUpdated } from "@/components/mybk/mybk-source";
 
 export interface ComponentScoreItem {
   key: string;
@@ -277,20 +278,17 @@ export function CourseDetailModal({
             </ul>
           )}
         </section>
-      </div>
-
-      {/* ===== Chân modal: thời điểm cập nhật · ghi chú ===== */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <Clock className="h-3.5 w-3.5" />
-          Cập nhật: <span className="font-mono">{updated || "--"}</span>
-        </span>
-        {course.ghiChu && components.length > 0 && (
-          <span className="font-medium text-foreground">
-            Ghi chú: {course.ghiChu}
-          </span>
+        {(updated || (course.ghiChu && components.length > 0)) && (
+          <div className="space-y-1">
+            {course.ghiChu && components.length > 0 && (
+              <p className="text-xs text-foreground">Ghi chú: {course.ghiChu}</p>
+            )}
+            <MyBkUpdated at={updated} label="Điểm cập nhật lần cuối" />
+          </div>
         )}
       </div>
+
+      <MyBkFooter />
     </Modal>
   );
 }

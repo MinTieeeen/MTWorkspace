@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Clock, MapPin, User, X } from "lucide-react";
+import { MapPin, User, X } from "lucide-react";
 import { Modal, useRetained } from "@/components/ui/modal";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedTabs } from "@/components/ui/segmented-tabs";
@@ -23,6 +23,7 @@ import {
   letterToGpa4,
 } from "@/lib/grades";
 import { cn } from "@/lib/utils";
+import { MyBkFooter, MyBkUpdated } from "@/components/mybk/mybk-source";
 
 export interface CurriculumModalCourseContext {
   subjectCode: string;
@@ -585,19 +586,10 @@ export function CurriculumCourseModal({
             )}
           </>
         )}
+        <MyBkUpdated at={updated} label="Điểm cập nhật lần cuối" />
       </div>
 
-      {/* ===== Chân modal ===== */}
-      <div className="flex items-center gap-1.5 border-t bg-muted/20 px-6 py-3 text-xs text-muted-foreground">
-        <Clock className="h-3.5 w-3.5" />
-        {updated ? (
-          <span>
-            Cập nhật điểm: <span className="font-mono">{updated}</span>
-          </span>
-        ) : (
-          <span>Dữ liệu đối chiếu từ chương trình đào tạo myBK</span>
-        )}
-      </div>
+      <MyBkFooter />
     </Modal>
   );
 }

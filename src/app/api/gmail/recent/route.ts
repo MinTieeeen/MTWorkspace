@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { hasCapability } from "@/lib/connections/scopes";
 import {
   getSessionUserId,
   getValidAccessToken,
@@ -79,16 +80,24 @@ export async function GET(request: NextRequest) {
       30
     );
 
-    const accounts = await prisma.googleAccount.findMany({
+    const allAccounts = await prisma.googleAccount.findMany({
       where: { userId },
       orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }],
     });
+    // Chỉ đọc thư từ tài khoản đã cấp quyền Gmail (quyền được xin tăng dần)
+    const accounts = allAccounts.filter((a) => hasCapability(a.scope, "gmail"));
+    const withoutGmail = allAccounts
+      .filter((a) => !hasCapability(a.scope, "gmail"))
+      .map((a) => ({ id: a.id, email: a.email, accountType: a.accountType }));
 
     if (accounts.length === 0) {
       return NextResponse.json({
         messages: [],
         accounts: [],
         authenticated: true,
+        // Có tài khoản Google nhưng chưa cái nào cấp quyền Gmail
+        missingScope: allAccounts.length > 0,
+        withoutGmail,
       });
     }
 
@@ -204,6 +213,7 @@ export async function GET(request: NextRequest) {
         accountType: a.accountType,
       })),
       authenticated: true,
+      withoutGmail,
       apiErrors: apiErrors.length > 0 ? apiErrors : undefined,
     });
   } catch {
@@ -234,6 +244,12 @@ export async function POST(request: NextRequest) {
 
   if (!account) {
     return NextResponse.json({ error: "Account not found" }, { status: 404 });
+  }
+  if (!hasCapability(account.scope, "gmail")) {
+    return NextResponse.json(
+      { error: "Tài khoản này chưa cấp quyền Gmail cho workspace", code: "MISSING_SCOPE" },
+      { status: 403 }
+    );
   }
 
   const accessToken = await getValidAccessToken(account.id);

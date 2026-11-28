@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 
-export type ApiErrorCode =
-  | "NOT_CONNECTED"
-  | "SSO_EXPIRED"
-  | "UPSTREAM"
-  | "UNKNOWN";
+import type { ConnErrorCode } from "./connections/errors";
+
+/** Mã lỗi của API myBK: tập con của mã dùng chung (xem src/lib/connections/errors.ts) */
+export type ApiErrorCode = Extract<ConnErrorCode, "NOT_CONNECTED" | "NEEDS_REAUTH" | "UPSTREAM" | "UNKNOWN">;
 
 export interface ClassifiedError {
   code: ApiErrorCode;
@@ -14,14 +13,14 @@ export interface ClassifiedError {
 
 const MESSAGES: Record<ApiErrorCode, string> = {
   NOT_CONNECTED: "Chưa kết nối tài khoản myBK",
-  SSO_EXPIRED: "Phiên đăng nhập myBK đã hết hạn, hãy đăng nhập lại",
+  NEEDS_REAUTH: "Phiên đăng nhập myBK đã hết hạn, hãy đăng nhập lại",
   UPSTREAM: "Không kết nối được tới myBK, vui lòng thử lại sau",
   UNKNOWN: "Đã có lỗi xảy ra, vui lòng thử lại",
 };
 
 const STATUS: Record<ApiErrorCode, number> = {
   NOT_CONNECTED: 401,
-  SSO_EXPIRED: 401,
+  NEEDS_REAUTH: 401,
   UPSTREAM: 502,
   UNKNOWN: 500,
 };
@@ -38,7 +37,7 @@ export function classifyError(err: unknown): ClassifiedError {
       raw
     )
   ) {
-    code = "SSO_EXPIRED";
+    code = "NEEDS_REAUTH";
   } else if (
     /_API_REJECTED|EMPTY_DATA|fetch failed|ECONN|ENOTFOUND|ETIMEDOUT|network|sso\.hcmut/i.test(
       raw

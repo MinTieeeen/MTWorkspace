@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { requireUserId } from "@/lib/auth/require-user";
 import { errorResponse } from "@/lib/api-error";
+import { ensureFirstSync } from "@/lib/connections/mybk-connection";
 import {
   getStoredTimetable,
   revalidateTimetableFromMyBk,
@@ -7,6 +9,8 @@ import {
 } from "@/lib/mybk-timetable";
 
 export async function GET(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   const { searchParams } = new URL(request.url);
   const semesterYear = searchParams.get("semesterYear") || undefined;
   const revalidate = searchParams.get("revalidate") === "1";
@@ -16,16 +20,20 @@ export async function GET(request: Request) {
     if (revalidate || force) {
       const targetSem =
         semesterYear ||
-        (await getStoredTimetable()).selectedSemesterCode ||
+        (await getStoredTimetable(auth.userId)).selectedSemesterCode ||
         "20261";
-      const data = await revalidateTimetableFromMyBk(targetSem, force);
+      const data = await revalidateTimetableFromMyBk(auth.userId, targetSem, force);
       return NextResponse.json(data);
     }
 
-    const data = await getStoredTimetable(semesterYear);
+    let data = await getStoredTimetable(auth.userId, semesterYear);
+    // Đã nối myBK nhưng chưa từng tải (vd vừa kết nối, hoặc sau khi reset dữ liệu): đồng bộ lần đầu
+    if (!semesterYear && (await ensureFirstSync(auth.userId, data))) {
+      data = await getStoredTimetable(auth.userId);
+    }
     return NextResponse.json(data);
   } catch (error) {
-    const fallback = await getStoredTimetable(semesterYear).catch(() => null);
+    const fallback = await getStoredTimetable(auth.userId, semesterYear).catch(() => null);
     return errorResponse(
       error,
       fallback && fallback.items.length > 0
@@ -36,6 +44,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
     const body = await request.json();
 
@@ -48,7 +58,7 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      await saveCourseQuickNote(subjectCode, courseNote);
+      await saveCourseQuickNote(auth.userId, subjectCode, courseNote);
       return NextResponse.json({
         success: true,
         subjectCode,
@@ -57,7 +67,7 @@ export async function POST(request: Request) {
     }
 
     const semesterYear = String(body?.semesterYear || "20261").trim();
-    const data = await revalidateTimetableFromMyBk(semesterYear, true);
+    const data = await revalidateTimetableFromMyBk(auth.userId, semesterYear, true);
     return NextResponse.json(data);
   } catch (error) {
     const message =

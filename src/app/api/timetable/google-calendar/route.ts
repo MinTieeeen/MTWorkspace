@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getValidAccessToken } from "@/lib/google-auth";
+import { requireUserId } from "@/lib/auth/require-user";
+import { accountHasCapability, getOwnedAccessToken } from "@/lib/google-auth";
 import {
   getExactSessionDateIso,
   getStoredTimetable,
@@ -86,6 +87,8 @@ function buildCalendarEventPayload(
 }
 
 export async function POST(request: Request) {
+  const auth = await requireUserId();
+  if (auth instanceof NextResponse) return auth;
   try {
     const body = (await request.json()) as SyncRequestBody;
     const {
@@ -103,8 +106,21 @@ export async function POST(request: Request) {
       );
     }
 
-    const accessToken = await getValidAccessToken(accountId);
-    const timetable = await getStoredTimetable(semesterYearCode);
+    const canUseCalendar = await accountHasCapability(auth.userId, accountId, "calendar");
+    if (canUseCalendar === false) {
+      return NextResponse.json(
+        { error: "Tài khoản này chưa cấp quyền Google Calendar cho workspace", code: "MISSING_SCOPE" },
+        { status: 403 }
+      );
+    }
+    const accessToken = await getOwnedAccessToken(auth.userId, accountId);
+    if (!accessToken) {
+      return NextResponse.json(
+        { error: "Không tìm thấy tài khoản Google này trong workspace của bạn" },
+        { status: 404 }
+      );
+    }
+    const timetable = await getStoredTimetable(auth.userId, semesterYearCode);
 
     // Filter out unscheduled / project courses without fixed day/time
     let scheduledItems = timetable.items.filter(
