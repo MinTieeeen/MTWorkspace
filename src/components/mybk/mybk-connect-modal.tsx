@@ -146,20 +146,21 @@ export function MyBkConnectModal({
 
           <form onSubmit={handleConnect} className="mt-4 flex flex-1 flex-col gap-4">
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">Tên đăng nhập (BKNetID)</span>
+              <span className="text-xs font-semibold text-muted-foreground">Tên đăng nhập (BKNetID) *</span>
               <input
                 type="text"
                 autoComplete="username"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="vd: an.nguyenvan"
+                placeholder="Ví dụ: an.nguyenvan"
+                required
                 className={inputCls}
                 autoFocus
               />
             </label>
 
             <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">Mật khẩu</span>
+              <span className="text-xs font-semibold text-muted-foreground">Mật khẩu *</span>
               <span className="relative block">
                 <input
                   type={showPassword ? "text" : "password"}

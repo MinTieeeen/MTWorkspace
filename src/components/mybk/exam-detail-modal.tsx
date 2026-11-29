@@ -45,7 +45,7 @@ function buildGoogleCalendarExamUrl(item: NormalizedExamItem): string {
   const roomPart = item.roomCode || "Chưa xếp phòng";
   const details = [
     `Kỳ thi: ${label} — ${item.semesterYearName}`,
-    `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} TC)`,
+    `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} tín chỉ)`,
     `Nhóm thi: ${item.classGroup || "--"}`,
     `Thời gian làm bài: ${item.durationMinutes} phút (${item.startTime} - ${item.endTime})`,
     `Phòng thi: ${roomPart}`,
@@ -149,7 +149,7 @@ export function ExamDetailModal({
           </h2>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="font-mono text-xs text-muted-foreground">
-              {item.subjectCode} · {item.numOfCredits} TC
+              {item.subjectCode} · {item.numOfCredits} tín chỉ
               {item.classGroup && ` · Nhóm ${item.classGroup}`}
             </p>
             {!done && <GoogleCalendarLink href={buildGoogleCalendarExamUrl(item)} />}

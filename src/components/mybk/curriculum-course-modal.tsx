@@ -227,7 +227,7 @@ export function CurriculumCourseModal({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge tone="primary">{context.subjectCode}</Badge>
             <Badge>
-              {context.credits} TC
+              {context.credits} tín chỉ
               {context.credits === 0 &&
                 context.courseCredits &&
                 context.courseCredits > 0 &&
@@ -283,7 +283,7 @@ export function CurriculumCourseModal({
                   </div>
                   <p className="mt-1.5 font-mono text-xs text-muted-foreground">
                     Tiến độ khối: {context.blockEarnedCredits ?? 0} /{" "}
-                    {context.blockRequiredCredits} TC
+                    {context.blockRequiredCredits} tín chỉ
                   </p>
                 </div>
               )}
@@ -293,7 +293,7 @@ export function CurriculumCourseModal({
               <InfoRow label="Phân loại">{context.blockTypeLabel}</InfoRow>
               <InfoRow label="Số tín chỉ theo CTĐT">
                 <span className="font-mono">
-                  {context.credits} TC
+                  {context.credits} tín chỉ
                   {context.credits === 0 &&
                     context.courseCredits &&
                     context.courseCredits > 0 &&

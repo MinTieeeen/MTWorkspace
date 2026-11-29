@@ -476,7 +476,7 @@ export default function ExamSchedulePage() {
                         {nextExam.subjectName}
                       </h2>
                       <p className="mt-1 font-mono text-xs text-muted-foreground">
-                        {nextExam.subjectCode} · {nextExam.numOfCredits} TC
+                        {nextExam.subjectCode} · {nextExam.numOfCredits} tín chỉ
                         {nextExam.classGroup && ` · Nhóm ${nextExam.classGroup}`}
                       </p>
                     </div>

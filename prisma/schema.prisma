@@ -459,3 +459,28 @@ model ResourceLink {
 
   @@index([userId, projectId])
 }
+
+/// Đợt mô phỏng điểm (Phân tích › Mô phỏng). Chỉ lưu phần người dùng nhập; điểm thật đọc lại từ myBK.
+model GradeSimulation {
+  id           String   @id @default(cuid())
+  userId       String
+  name         String
+  purpose      String   @default("FORECAST") // FORECAST | CPA_TARGET | IMPROVE | CUSTOM
+  note         String?  @db.Text
+  semesterCode String
+  coursesJson  Json
+  settingsJson Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
+/// Danh mục loại cột điểm thành phần (LOV) dùng khi tự khai báo thành phần trong mô phỏng
+model GradeComponentType {
+  id        String   @id @default(cuid())
+  label     String   @unique
+  sortOrder Int      @default(0)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+}

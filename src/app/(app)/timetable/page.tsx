@@ -466,7 +466,7 @@ export default function TimetablePage() {
               )}
               {hasItems && (
                 <span className="hidden whitespace-nowrap text-[13px] text-muted-foreground md:inline">
-                  {uniqueSubjects} môn · {totalCredits} TC
+                  {uniqueSubjects} môn · {totalCredits} tín chỉ
                 </span>
               )}
             </div>
@@ -825,7 +825,7 @@ export default function TimetablePage() {
                               <p className="mt-0.5 font-mono text-xs text-muted-foreground">
                                 {item.subjectCode}
                                 {item.classGroup && ` · ${item.classGroup}`}
-                                {` · ${item.numOfCredits} TC`}
+                                {` · ${item.numOfCredits} tín chỉ`}
                               </p>
                             </div>
                           </div>

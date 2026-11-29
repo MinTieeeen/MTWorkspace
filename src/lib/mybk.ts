@@ -78,8 +78,8 @@ export interface RawMyBkSemester {
   diemTBHocKyHe10?: string | null;   // GPA Hệ 10 học kỳ (grade)
   diemChuHocKy?: string | null;      // Điểm chữ học kỳ (letterGrade)
   soTCTLChung: string;         // Tín chỉ tích lũy chung
-  diemTBTLChung: string;       // CPA Hệ 4.0 chung
-  diemTBTLChungHe10?: string | null; // CPA Hệ 10 chung (tenPointScaleCommonCumulativeGPA)
+  diemTBTLChung: string;       // điểm TBTL Hệ 4.0 chung
+  diemTBTLChungHe10?: string | null; // điểm TBTL Hệ 10 chung (tenPointScaleCommonCumulativeGPA)
   capNhatCuoi: string | null;
 }
 

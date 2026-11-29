@@ -31,7 +31,7 @@ function buildExamCalendarEvent(item: NormalizedExamItem) {
 
   const descriptionLines = [
     `Kỳ thi: ${examTypeLabel} — ${item.semesterYearName}`,
-    `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} TC)`,
+    `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} tín chỉ)`,
     `Nhóm thi: ${item.classGroup || "--"}`,
     `Thời gian làm bài: ${item.durationMinutes} phút (${item.startTime} - ${item.endTime}, Tiết ${item.startLesson}-${item.endLesson})`,
     `Phòng thi: ${roomPart} • Tòa ${item.buildingCode || "--"}`,

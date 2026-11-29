@@ -238,7 +238,7 @@ function TaskModal({
       />
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         <Field label="Tên công việc *">
-          <input className={inputCls} value={form.title} onChange={set("title")} maxLength={200} autoFocus />
+          <input className={inputCls} value={form.title} onChange={set("title")} maxLength={200} required placeholder="Ví dụ: Viết chương 3" autoFocus />
         </Field>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Trạng thái">

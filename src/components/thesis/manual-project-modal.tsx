@@ -179,6 +179,7 @@ export function ManualProjectModal({
                 className={inputCls}
                 value={form.supervisorName}
                 onChange={set("supervisorName")}
+                placeholder="Ví dụ: TS. Nguyễn Văn A"
                 maxLength={120}
               />
             </Field>
@@ -188,6 +189,7 @@ export function ManualProjectModal({
                 className={inputCls}
                 value={form.supervisorEmail}
                 onChange={set("supervisorEmail")}
+                placeholder="Ví dụ: nva@hcmut.edu.vn"
                 maxLength={160}
               />
             </Field>
@@ -198,6 +200,7 @@ export function ManualProjectModal({
               rows={3}
               value={form.members}
               onChange={set("members")}
+              placeholder={"Ví dụ:\nNguyễn Văn A - 2210001\nTrần Thị B - 2210002"}
             />
           </Field>
           <Field label="Đợt đồ án">
@@ -205,6 +208,7 @@ export function ManualProjectModal({
               className={inputCls}
               value={form.batchName}
               onChange={set("batchName")}
+                placeholder="Ví dụ: Đồ án tốt nghiệp HK2 25-26"
               maxLength={200}
             />
           </Field>
@@ -222,6 +226,7 @@ export function ManualProjectModal({
                 className={inputCls}
                 value={form.defenseCampus}
                 onChange={set("defenseCampus")}
+                placeholder="Ví dụ: CS2"
                 maxLength={40}
               />
             </Field>
@@ -230,6 +235,7 @@ export function ManualProjectModal({
                 className={inputCls}
                 value={form.defenseRoom}
                 onChange={set("defenseRoom")}
+                placeholder="Ví dụ: H6-301"
                 maxLength={60}
               />
             </Field>

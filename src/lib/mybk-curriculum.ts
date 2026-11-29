@@ -111,6 +111,8 @@ export interface CurriculumProgressPayload {
   isStale: boolean;
   lastSyncedAt: string | null;
   currentSemesterCode: string;
+  /** Môn trong thời khóa biểu học kỳ hiện tại (tên, tín chỉ theo TKB) */
+  currentSemesterSubjects: { code: string; name: string; credits: number }[];
   inProgressNewCredits: number;
   inProgressCourseCodes: string[];
   retakeCourseCodes: string[];
@@ -238,7 +240,7 @@ export function buildStructuredCurriculum(options: {
               ? "Đồ án Đa ngành"
               : "Đồ án Tổng hợp";
         } else {
-          subLabel = `Tự chọn chuyên ngành (${r.tcyeucau} TC)`;
+          subLabel = `Tự chọn chuyên ngành (${r.tcyeucau} tín chỉ)`;
         }
       }
 
@@ -440,39 +442,44 @@ export async function fetchMyBkCurriculumFromApi(
 
 async function getCurrentTimetableCreditMap(
   studentId: string
-): Promise<{ semesterCode: string; creditByCode: Map<string, number> }> {
+): Promise<{ semesterCode: string; creditByCode: Map<string, number>; nameByCode: Map<string, string> }> {
   const creditByCode = new Map<string, number>();
-  let semesterCode = "20261";
+  const nameByCode = new Map<string, string>();
+  let tkbCache: TimetableCacheFile | null = null;
+  try {
+    tkbCache = await readMyBkCache<TimetableCacheFile>(studentId, "TIMETABLE");
+  } catch {
+    // ignore
+  }
+  // Học kỳ hiện tại theo thời khóa biểu myBK; chỉ dùng mặc định khi chưa có cache
+  const semesterCode = tkbCache?.currentSemesterCode || "20261";
 
   try {
     const tkbItems = await prisma.academicTimetableItem.findMany({
-      where: { studentId, semesterYearCode: "20261" },
+      where: { studentId, semesterYearCode: semesterCode },
     });
     for (const item of tkbItems) {
-      creditByCode.set(item.subjectCode.toUpperCase(), item.numOfCredits);
-      semesterCode = item.semesterYearCode;
+      const code = item.subjectCode.toUpperCase();
+      creditByCode.set(code, item.numOfCredits);
+      if (item.subjectNameVi) nameByCode.set(code, item.subjectNameVi);
     }
   } catch {
     // ignore
   }
 
-  if (creditByCode.size === 0) {
-    try {
-      const tkbCache = await readMyBkCache<TimetableCacheFile>(studentId, "TIMETABLE");
-      if (!tkbCache) throw new Error("NO_TIMETABLE_CACHE");
-      semesterCode = tkbCache.currentSemesterCode || "20261";
-      const list = tkbCache?.schedulesBySemester?.[semesterCode] || [];
-      for (const raw of list) {
-        const code = String(raw?.subject?.code || "").toUpperCase();
-        const tc = Number(raw?.subject?.numOfCredits ?? 0);
-        if (code) creditByCode.set(code, tc);
-      }
-    } catch {
-      // ignore
+  if (creditByCode.size === 0 && tkbCache) {
+    const list = tkbCache.schedulesBySemester?.[semesterCode] || [];
+    for (const raw of list) {
+      const code = String(raw?.subject?.code || "").toUpperCase();
+      const tc = Number(raw?.subject?.numOfCredits ?? 0);
+      if (!code) continue;
+      creditByCode.set(code, tc);
+      const name = raw?.subject?.nameVi;
+      if (name) nameByCode.set(code, String(name));
     }
   }
 
-  return { semesterCode, creditByCode };
+  return { semesterCode, creditByCode, nameByCode };
 }
 
 export async function upsertCurriculumToPostgres(
@@ -595,7 +602,7 @@ export async function getStoredCurriculumProgress(
   const owned = await getMyBkAccountForUser(userId).catch(() => null);
   const cached = owned ? await readCurriculumCache(owned.studentId) : null;
   const studentId = owned?.studentId ?? "";
-  const { semesterCode, creditByCode } =
+  const { semesterCode, creditByCode, nameByCode } =
     await getCurrentTimetableCreditMap(studentId);
   const currentSemCodes = new Set<string>(creditByCode.keys());
 
@@ -683,6 +690,11 @@ export async function getStoredCurriculumProgress(
     isStale,
     lastSyncedAt,
     currentSemesterCode: semesterCode,
+    currentSemesterSubjects: [...creditByCode].map(([code, credits]) => ({
+      code,
+      name: nameByCode.get(code) || code,
+      credits,
+    })),
     inProgressNewCredits,
     inProgressCourseCodes: structured.inProgressCourseCodes,
     retakeCourseCodes: structured.retakeCourseCodes,

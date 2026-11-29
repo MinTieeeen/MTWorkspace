@@ -158,7 +158,15 @@ function NoteModal({
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
           <Field label="Tiêu đề *">
-            <input className={inputCls} value={form.title} onChange={set("title")} maxLength={200} autoFocus />
+            <input
+              className={inputCls}
+              value={form.title}
+              onChange={set("title")}
+              maxLength={200}
+              required
+              placeholder={form.kind === "WEEKLY_LOG" ? "Ví dụ: Nhật ký tuần 24/11 – 30/11" : "Ví dụ: Ghi chú buổi họp với GVHD"}
+              autoFocus
+            />
           </Field>
           <Field label="Loại">
             <Select
@@ -168,8 +176,6 @@ function NoteModal({
                 setForm((f) => ({
                   ...f,
                   kind,
-                  // Chọn nhật ký tuần cho ghi chú trống: điền sẵn mẫu
-                  bodyMd: kind === "WEEKLY_LOG" && !f.bodyMd.trim() ? WEEKLY_TEMPLATE : f.bodyMd,
                   weekOf: kind === "WEEKLY_LOG" ? f.weekOf ?? vnMonday(Date.now()) : null,
                 }));
               }}
@@ -185,6 +191,7 @@ function NoteModal({
             className={cn(inputCls, "min-h-[14rem] font-mono text-[13px] leading-relaxed")}
             value={form.bodyMd}
             onChange={set("bodyMd")}
+            placeholder={form.kind === "WEEKLY_LOG" ? WEEKLY_TEMPLATE : "Ví dụ:\n- Đã hoàn thành chương 2\n- [ ] Gửi bản nháp cho GVHD"}
           />
         </Field>
         <div className="grid items-end gap-4 sm:grid-cols-[1fr_auto]">
@@ -284,8 +291,6 @@ export function NotesTab({ project, nowMs }: { project: ProjectView; nowMs: numb
     if (thisWeek) return openNote(thisWeek);
     openNew({
       kind: "WEEKLY_LOG",
-      title: `Nhật ký tuần ${weekRange(monday)}`,
-      bodyMd: WEEKLY_TEMPLATE,
       weekOf: monday,
     });
   };

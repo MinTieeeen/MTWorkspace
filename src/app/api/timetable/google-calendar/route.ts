@@ -46,7 +46,7 @@ function buildCalendarEventPayload(
     `Môn học: ${item.subjectCode} - ${item.subjectNameVi}${
       item.subjectNameEn ? ` (${item.subjectNameEn})` : ""
     }`,
-    `Nhóm lớp: ${item.classGroup || "--"} • Tín chỉ: ${item.numOfCredits} TC`,
+    `Nhóm lớp: ${item.classGroup || "--"} • Tín chỉ: ${item.numOfCredits}`,
     `Tiết học: Tiết ${item.startLesson} - ${
       item.startLesson + item.numOfLesson - 1
     } (${startTime} - ${endTime})`,

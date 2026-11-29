@@ -183,6 +183,12 @@ Một trang đăng nhập chung (Google là cổng duy nhất) và một **trung
 
 Hiện trạng, lỗ hổng, thiết kế và lộ trình P0–P7: xem **`CONNECTIONS_PLAN.md`**.
 
+### Phân hệ 9: Phân tích & mô phỏng điểm
+
+Tab "Phân tích" trong Kết quả học tập: **thống kê** (xu hướng GPA/CPA, phân bố điểm chữ, theo khối kiến thức, điểm thành phần, môn nổi bật, tiến độ tốt nghiệp) và **mô phỏng điểm** (điểm thành phần → điểm tổng kết của môn đang học, điểm cần đạt trên số tín chỉ còn lại để đạt CPA mục tiêu, dự báo học kỳ). Công thức đã kiểm chứng với dữ liệu myBK thật. Mô phỏng v2: nhiều **đợt mô phỏng lưu DB** (bảng `GradeSimulation`), mỗi đợt một mục đích, lấy thẳng điểm thật myBK của học kỳ, có kết quả học kỳ / CPA sau kỳ và kế hoạch mục tiêu (xem `ANALYTICS_PLAN.md` mục 8).
+
+Chi tiết và lộ trình A1–A5: xem **`ANALYTICS_PLAN.md`**.
+
 ---
 
 ## 3. Kiến Trúc Kỹ Thuật & Công Nghệ Đã Chốt (Confirmed Tech Stack)

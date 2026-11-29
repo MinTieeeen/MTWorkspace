@@ -135,7 +135,7 @@ export function CourseDetailModal({
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Badge tone="primary">{course.maMonHoc}</Badge>
             <Badge>
-              {course.soTinChi} TC
+              {course.soTinChi} tín chỉ
               {course.soTinChi === 0 &&
                 course.soTinChiHocPhan &&
                 course.soTinChiHocPhan > 0 &&

@@ -21,7 +21,7 @@ const STORAGE_KEY = "mt-dock-hidden";
 type HueStyle = React.CSSProperties & { "--hue": string };
 
 /**
- * Dock điều hướng nổi ở cạnh dưới, nền mực tối, mỗi mục một màu nhận diện riêng.
+ * Dock điều hướng nổi ở cạnh dưới, nền theo chế độ sáng/tối, mỗi mục một màu nhận diện riêng.
  * Icon phóng to theo con trỏ (kiểu macOS); có thể ẩn dock và hiện lại bằng tay cầm nhỏ.
  */
 export function Dock() {
@@ -79,13 +79,13 @@ export function Dock() {
   const itemClass =
     "group/item relative flex shrink-0 items-center justify-center rounded-xl outline-none transition-[width,height,background-color,color,box-shadow] duration-150 ease-out focus-visible:ring-2 focus-visible:ring-[hsl(var(--hue))]";
   const idleClass =
-    "bg-white/[0.05] text-[hsl(var(--hue))] hover:bg-[hsl(var(--hue)/0.16)]";
+    "bg-foreground/[0.05] text-[color-mix(in_srgb,hsl(var(--hue))_62%,black)] hover:bg-[hsl(var(--hue)/0.18)] dark:text-[hsl(var(--hue))]";
   const activeClass = "bg-[hsl(var(--hue)/0.85)] text-white";
 
   const tooltip = (label: string, kbd?: string) => (
-    <span className="pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-white/10 bg-[hsl(222_47%_11%)] px-2.5 py-1 text-xs font-semibold text-white/90 opacity-0 shadow-lg transition-all duration-150 group-hover/item:translate-y-0 group-hover/item:opacity-100 group-focus-visible/item:translate-y-0 group-focus-visible/item:opacity-100">
+    <span className="pointer-events-none absolute bottom-full left-1/2 mb-2.5 -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-border bg-popover px-2.5 py-1 text-xs font-semibold text-popover-foreground opacity-0 shadow-lg transition-all duration-150 group-hover/item:translate-y-0 group-hover/item:opacity-100 group-focus-visible/item:translate-y-0 group-focus-visible/item:opacity-100">
       {label}
-      {kbd && <span className="ml-1.5 font-mono text-white/45">{kbd}</span>}
+      {kbd && <span className="ml-1.5 font-mono text-muted-foreground">{kbd}</span>}
     </span>
   );
 
@@ -107,12 +107,12 @@ export function Dock() {
           <div
             onMouseMove={(e) => setMouseX(e.clientX)}
             onMouseLeave={() => setMouseX(null)}
-            className="flex h-[60px] items-end gap-1.5 rounded-2xl border border-white/[0.07] bg-[hsl(222_40%_10%/0.94)] px-2 pb-2 shadow-[0_14px_44px_-12px_rgba(2,8,23,0.6),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl"
+            className="flex h-[60px] items-end gap-1.5 rounded-2xl border border-border bg-card/90 px-2 pb-2 shadow-[0_14px_40px_-14px_hsl(220_30%_20%/0.35),inset_0_1px_0_hsl(0_0%_100%/0.5)] dark:bg-card/90 dark:shadow-[0_14px_44px_-12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl"
           >
             {groups.map((group, gi) => (
               <Fragment key={gi}>
                 {gi > 0 && (
-                  <span aria-hidden className="mx-0.5 mb-2 h-7 w-px self-end bg-white/[0.08]" />
+                  <span aria-hidden className="mx-0.5 mb-2 h-7 w-px self-end bg-border" />
                 )}
                 {group.map((item) => {
                   const Icon = item.icon;
@@ -154,7 +154,7 @@ export function Dock() {
               </Fragment>
             ))}
 
-            <span aria-hidden className="mx-0.5 mb-2 h-7 w-px self-end bg-white/[0.08]" />
+            <span aria-hidden className="mx-0.5 mb-2 h-7 w-px self-end bg-border" />
 
             <button
               type="button"
@@ -174,7 +174,7 @@ export function Dock() {
               onClick={() => setDockHidden(true)}
               aria-label="Ẩn thanh điều hướng"
               style={{ "--hue": SEARCH_HUE } as HueStyle}
-              className="group/item relative mb-0.5 flex h-7 w-6 shrink-0 items-center justify-center self-end rounded-lg text-white/40 outline-none transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/50"
+              className="group/item relative mb-0.5 flex h-7 w-6 shrink-0 items-center justify-center self-end rounded-lg text-muted-foreground outline-none transition-colors hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronDown className="h-4 w-4" />
               {tooltip("Ẩn thanh")}
@@ -192,7 +192,7 @@ export function Dock() {
           aria-hidden={!hidden}
           tabIndex={hidden ? 0 : -1}
           className={cn(
-            "group flex h-8 items-center gap-1.5 rounded-full border border-white/10 bg-[hsl(222_47%_11%/0.92)] px-3 shadow-lg backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50",
+            "group flex h-8 items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 shadow-lg backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:px-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             hidden
               ? "pointer-events-auto translate-y-0 opacity-100 delay-150"
               : "translate-y-6 opacity-0"
@@ -209,7 +209,7 @@ export function Dock() {
               style={{ background: `hsl(${item.hue} / 0.85)` }}
             />
           ))}
-          <ChevronUp className="ml-0.5 h-3.5 w-3.5 text-white/60 transition-transform group-hover:-translate-y-0.5" />
+          <ChevronUp className="ml-0.5 h-3.5 w-3.5 text-muted-foreground transition-transform group-hover:-translate-y-0.5" />
         </button>
       </div>
     </>

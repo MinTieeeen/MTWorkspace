@@ -1,21 +1,20 @@
 import type { Metadata, Viewport } from "next";
-import { Bricolage_Grotesque, IBM_Plex_Mono, Mona_Sans } from "next/font/google";
+import { Lexend, Roboto_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import { BRAND } from "@/lib/brand";
 import { ToastViewport } from "@/components/ui/toast";
 import { RouteProgress } from "@/components/layout/route-progress";
 
 // Heading / chữ đậm: có subset tiếng Việt nên dấu không bị lệch ở 600-700
-const display = Bricolage_Grotesque({
+const display = Lexend({
   subsets: ["latin", "vietnamese"],
   variable: "--font-display",
   weight: "variable",
-  axes: ["opsz"],
   display: "swap",
 });
 
 // Body / UI
-const sans = Mona_Sans({
+const sans = Inter({
   subsets: ["latin", "vietnamese"],
   variable: "--font-sans",
   weight: "variable",
@@ -23,10 +22,10 @@ const sans = Mona_Sans({
 });
 
 // Số liệu, mã môn, giờ
-const mono = IBM_Plex_Mono({
+const mono = Roboto_Mono({
   subsets: ["latin", "vietnamese"],
   variable: "--font-mono",
-  weight: ["400", "500", "600"],
+  weight: "variable",
   display: "swap",
 });
 

@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { MyBkConnectModal } from "@/components/mybk/mybk-connect-modal";
 import { CurriculumProgressTab } from "@/components/mybk/curriculum-progress-tab";
+import { AnalyticsTab } from "@/components/analytics/analytics-tab";
+import type { RawMyBkCourse, RawMyBkSemester } from "@/lib/mybk";
 import {
   ComponentScoreItem,
   CourseDetailModal,
@@ -31,6 +33,8 @@ import { toast } from "@/components/ui/toast";
 import { normalizeSearch } from "@/lib/format";
 import { gradeTone } from "@/lib/grades";
 import { useMybkResource, type ResourcePayload } from "@/lib/use-mybk-resource";
+import { displayCumulative } from "@/lib/analytics/sim-ctdt";
+import type { CurriculumProgressPayload } from "@/lib/mybk-curriculum";
 import { cn } from "@/lib/utils";
 import { ConnectionPrompt } from "@/components/connections/connection-gate";
 import { MyBkSyncControls } from "@/components/mybk/sync-controls";
@@ -148,8 +152,13 @@ export default function AcademicResultsPage() {
     isEmpty: (d) => Boolean(d.connected) && (d.semesters?.length ?? 0) === 0,
   });
   const data = resource.data;
+  // CTĐT (dùng chung cache với tab Tiến độ / Phân tích) để tính điểm TBTL đủ chữ số thập phân
+  const curriculum = useMybkResource<CurriculumProgressPayload & ResourcePayload>({
+    url: data?.connected ? "/api/mybk/curriculum" : null,
+    isEmpty: (d) => !d.blocks || d.blocks.length === 0,
+  });
 
-  const [activeTab, setActiveTab] = useState<"transcript" | "progress">(
+  const [activeTab, setActiveTab] = useState<"transcript" | "progress" | "stats" | "simulate">(
     "transcript"
   );
   const [connectOpen, setConnectOpen] = useState(false);
@@ -222,8 +231,10 @@ export default function AcademicResultsPage() {
   const latestWithGpa =
     regularSemesters.find((s) => Number(s.diemTBTLHocKy) > 0) ||
     latestCumulative;
-  const cpa = latestCumulative?.diemTBTLChung || "--";
-  const cpaHe10 = latestCumulative?.diemTBTLChungHe10 || null;
+  // Điểm TBTL hiển thị 2 chữ số thập phân: tính lại từ CTĐT (dùng chung cache với tab Tiến độ)
+  const shown = displayCumulative(curriculum.data?.blocks, latestCumulative?.diemTBTLChung, latestCumulative?.diemTBTLChungHe10);
+  const cpa = shown.cpa4 ?? "--";
+  const cpaHe10 = shown.cpa10;
   const totalCredits = latestCumulative?.soTCTLChung || "--";
   const latestGpa = latestWithGpa?.diemTBTLHocKy || "--";
   const latestGpa10 = latestWithGpa?.diemTBHocKyHe10 || null;
@@ -439,7 +450,7 @@ export default function AcademicResultsPage() {
           </div>
           <div className="grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <Stat
-              label="CPA tích lũy"
+              label="Điểm TBTL"
               sub={cpaHe10 ? `${cpaHe10} / 10` : undefined}
             >
               <span className="text-success-fg">{cpa}</span>
@@ -449,7 +460,7 @@ export default function AcademicResultsPage() {
                 <>
                   {totalCredits}
                   <span className="ml-1 text-sm font-medium text-muted-foreground">
-                    TC
+                    Tín chỉ
                   </span>
                 </>
               ) : (
@@ -552,7 +563,7 @@ export default function AcademicResultsPage() {
                   key={sem.maNamHocHocKy}
                   className="overflow-hidden rounded-2xl border bg-card"
                 >
-                  {/* Tiêu đề học kỳ: GPA + TC là chính, CPA là phụ */}
+                  {/* Tiêu đề học kỳ: GPA + tín chỉ là chính, điểm TBTL là phụ */}
                   <button
                     type="button"
                     onClick={() => toggleSemester(sem.maNamHocHocKy)}
@@ -580,7 +591,7 @@ export default function AcademicResultsPage() {
                           <span className="font-semibold text-success-fg">
                             {sem.soTCTLHocKy}
                           </span>{" "}
-                          TC miễn / bảo lưu
+                          Tín chỉ miễn / bảo lưu
                         </span>
                       ) : (
                         <>
@@ -594,10 +605,10 @@ export default function AcademicResultsPage() {
                             <span className="font-semibold text-foreground">
                               {sem.soTCTLHocKy}
                             </span>{" "}
-                            TC
+                            Tín chỉ
                           </span>
                           <span className="hidden sm:inline">
-                            CPA {sem.diemTBTLChung}
+                            Điểm TBTL {sem.diemTBTLChung}
                           </span>
                         </>
                       )}
@@ -615,7 +626,7 @@ export default function AcademicResultsPage() {
                           <thead>
                             <tr className="border-b text-xs font-semibold text-muted-foreground">
                               <th className="px-5 py-2.5">Môn học</th>
-                              <th className="px-3 py-2.5 text-center">TC</th>
+                              <th className="px-3 py-2.5 text-center">Tín chỉ</th>
                               <th className="px-3 py-2.5">Điểm</th>
                               <th className="hidden px-5 py-2.5 sm:table-cell">
                                 Ghi chú
@@ -776,6 +787,8 @@ export default function AcademicResultsPage() {
           options={[
             { value: "transcript", label: "Bảng điểm" },
             { value: "progress", label: "Tiến độ học tập" },
+            { value: "stats", label: "Thống kê" },
+            { value: "simulate", label: "Mô phỏng" },
           ]}
         />
         <div className="flex flex-wrap items-center gap-3">
@@ -853,7 +866,14 @@ export default function AcademicResultsPage() {
         </div>
       )}
 
-      {activeTab === "progress" ? (
+      {activeTab === "stats" || activeTab === "simulate" ? (
+        <AnalyticsTab
+          view={activeTab}
+          semesters={semesters as unknown as RawMyBkSemester[]}
+          courses={courses as unknown as RawMyBkCourse[]}
+          studentId={data?.studentId}
+        />
+      ) : activeTab === "progress" ? (
         <CurriculumProgressTab
           onConnect={() => setConnectOpen(true)}
           transcriptCourses={courses.map((c) => {

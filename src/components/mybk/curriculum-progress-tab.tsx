@@ -29,6 +29,7 @@ import {
 import { normalizeSearch } from "@/lib/format";
 import { gradeTone } from "@/lib/grades";
 import { useMybkResource, type ResourcePayload } from "@/lib/use-mybk-resource";
+import { displayCumulative } from "@/lib/analytics/sim-ctdt";
 import type {
   CurriculumProgressPayload,
   NormalizedCurriculumBlock,
@@ -320,8 +321,10 @@ export function CurriculumProgressTab({
   const inProgressPct = total
     ? Math.min(100 - earnedPct, (inProgress / total) * 100)
     : 0;
-  const cpa4 = ov?.tbtlhe4?.split("/")[0]?.trim() || "--";
-  const cpa10 = ov?.tbtlhe10?.split("/")[0]?.trim() || null;
+  // Điểm TBTL 2 chữ số thập phân (tính lại từ các môn đã đạt, khi khớp số chính thức)
+  const shownCpa = displayCumulative(data?.blocks, ov?.tbtlhe4, ov?.tbtlhe10);
+  const cpa4 = shownCpa.cpa4 ?? "--";
+  const cpa10 = shownCpa.cpa10;
   const registeredCount =
     (data?.inProgressCourseCodes.length ?? 0) +
     (data?.retakeCourseCodes.length ?? 0);
@@ -432,7 +435,7 @@ export function CurriculumProgressTab({
 
         <div className="grid grid-cols-1 divide-y border-t sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <Stat
-            label="CPA theo CTĐT"
+            label="Điểm TBTL theo CTĐT"
             value={<span className="text-success-fg">{cpa4}</span>}
             sub={cpa10 ? `${cpa10} / 10` : undefined}
           />
@@ -493,7 +496,7 @@ export function CurriculumProgressTab({
                     </h4>
                     <Badge tone="warning" className="shrink-0">
                       {blk.requiredCredits > 0
-                        ? `Thiếu ${missing} TC`
+                        ? `Thiếu ${missing} tín chỉ`
                         : "Còn điều kiện"}
                     </Badge>
                   </div>
@@ -507,7 +510,7 @@ export function CurriculumProgressTab({
                         />
                       </div>
                       <p className="mt-1.5 font-mono text-xs text-muted-foreground">
-                        {blk.earnedCredits} / {blk.requiredCredits} TC
+                        {blk.earnedCredits} / {blk.requiredCredits} tín chỉ
                       </p>
                     </div>
                   )}
@@ -534,7 +537,7 @@ export function CurriculumProgressTab({
                               <Badge tone="primary">Đang học</Badge>
                             ) : (
                               <Badge>
-                                {c.credits > 0 ? `${c.credits} TC` : "Chưa đạt"}
+                                {c.credits > 0 ? `${c.credits} tín chỉ` : "Chưa đạt"}
                               </Badge>
                             )}
                           </button>
@@ -548,8 +551,8 @@ export function CurriculumProgressTab({
                     ) : (
                       <p className="rounded-lg border border-dashed px-3 py-2.5 text-xs text-muted-foreground">
                         Cần tích lũy thêm{" "}
-                        <strong className="text-foreground">{missing} TC</strong>{" "}
-                        tự chọn tự do (hoặc chuyển từ TC chuyên ngành dư).
+                        <strong className="text-foreground">{missing} tín chỉ</strong>{" "}
+                        tự chọn tự do (hoặc chuyển từ tín chỉ chuyên ngành dư).
                       </p>
                     )}
                   </div>
@@ -718,7 +721,7 @@ export function CurriculumProgressTab({
                         <span className="font-semibold text-foreground">
                           {blk.earnedCredits}
                         </span>{" "}
-                        / {blk.requiredCredits} TC
+                        / {blk.requiredCredits} tín chỉ
                       </span>
                     )}
                     {blk.isBlockCompleted ? (
@@ -740,7 +743,7 @@ export function CurriculumProgressTab({
                         <thead>
                           <tr className="border-b text-xs font-semibold text-muted-foreground">
                             <th className="px-5 py-2.5">Môn học</th>
-                            <th className="px-3 py-2.5 text-center">TC</th>
+                            <th className="px-3 py-2.5 text-center">Tín chỉ</th>
                             <th className="px-3 py-2.5">Điểm</th>
                             <th className="px-5 py-2.5 text-right">
                               Trạng thái
@@ -855,7 +858,7 @@ export function CurriculumProgressTab({
                 <thead>
                   <tr className="border-b text-xs font-semibold text-muted-foreground">
                     <th className="px-5 py-2.5">Môn học</th>
-                    <th className="px-3 py-2.5 text-center">TC</th>
+                    <th className="px-3 py-2.5 text-center">Tín chỉ</th>
                     <th className="px-3 py-2.5">Điểm</th>
                     <th className="px-5 py-2.5 text-right">Ghi nhận</th>
                   </tr>

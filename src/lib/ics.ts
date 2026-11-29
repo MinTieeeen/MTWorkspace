@@ -46,7 +46,7 @@ export function buildTimetableIcs(
     }`;
     const desc = [
       `Môn học: ${item.subjectCode} - ${item.subjectNameVi}`,
-      `Nhóm lớp: ${item.classGroup || "--"} (${item.numOfCredits} TC)`,
+      `Nhóm lớp: ${item.classGroup || "--"} (${item.numOfCredits} tín chỉ)`,
       `Tiết: ${item.startLesson} - ${
         item.startLesson + item.numOfLesson - 1
       } (${item.startTime} - ${item.endTime})`,
@@ -108,7 +108,7 @@ export function buildExamIcs(
     const location = `${roomPart} (${formatCampus(item.campusCode)})`;
     const desc = [
       `Kỳ thi: ${typeLabel} (${item.semesterYearName})`,
-      `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} TC)`,
+      `Môn thi: ${item.subjectCode} - ${item.subjectName} (${item.numOfCredits} tín chỉ)`,
       `Thời lượng: ${item.durationMinutes} phút (${item.startTime} - ${item.endTime})`,
     ]
       .filter(Boolean)

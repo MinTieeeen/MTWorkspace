@@ -55,18 +55,12 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-/** Giờ mặc định cho buổi họp mới: 9:00 ngày mai (giờ Việt Nam) */
-function defaultStart(): string {
-  const d = new Date(Date.now() + 7 * 3600_000 + 24 * 3600_000);
-  return `${d.toISOString().slice(0, 10)}T09:00`;
-}
-
 function emptyForm(project: ProjectView): FormState {
   return {
-    title: "Họp với GVHD",
+    title: "",
     kind: "SUPERVISOR",
-    startAt: defaultStart(),
-    durationMin: "60",
+    startAt: "",
+    durationMin: "",
     mode: "IN_PERSON",
     location: "",
     meetUrl: "",
@@ -191,7 +185,8 @@ export function MeetingModal({
     title: form.title,
     kind: form.kind,
     startAt: form.startAt,
-    durationMin: Number(form.durationMin),
+    // Để trống thời lượng: máy chủ dùng mặc định 60 phút
+    durationMin: form.durationMin.trim() ? Number(form.durationMin) : undefined,
     mode: form.mode,
     location: form.location,
     meetUrl: form.meetUrl,
@@ -204,6 +199,11 @@ export function MeetingModal({
   const save = async (patch?: Partial<{ status: MeetingStatus }>) => {
     if (!form.title.trim()) {
       toast.error("Cần nhập tiêu đề cuộc họp");
+      setTab("info");
+      return;
+    }
+    if (!form.startAt) {
+      toast.error("Cần chọn thời gian bắt đầu");
       setTab("info");
       return;
     }
@@ -317,7 +317,7 @@ export function MeetingModal({
         {tab === "info" && (
           <div className="space-y-4">
             <Field label="Tiêu đề *">
-              <input className={inputCls} value={form.title} onChange={set("title")} maxLength={200} autoFocus />
+              <input className={inputCls} value={form.title} onChange={set("title")} maxLength={200} required placeholder="Ví dụ: Họp với GVHD" autoFocus />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Loại">
@@ -335,11 +335,11 @@ export function MeetingModal({
                   <option value="ONLINE">Trực tuyến</option>
                 </Select>
               </Field>
-              <Field label="Bắt đầu">
-                <input type="datetime-local" className={inputCls} value={form.startAt} onChange={set("startAt")} />
+              <Field label="Bắt đầu *">
+                <input type="datetime-local" required className={inputCls} value={form.startAt} onChange={set("startAt")} />
               </Field>
               <Field label="Thời lượng (phút)">
-                <input type="number" min={5} max={600} step={5} className={inputCls} value={form.durationMin} onChange={set("durationMin")} />
+                <input type="number" min={5} max={600} step={5} className={inputCls} value={form.durationMin} onChange={set("durationMin")} placeholder="Ví dụ: 60" />
               </Field>
             </div>
             {form.mode === "IN_PERSON" ? (

@@ -73,7 +73,7 @@ function buildGoogleCalendarTemplateUrl(
 
   const details = [
     `Môn học: ${item.subjectCode} - ${item.subjectNameVi}`,
-    `Nhóm lớp: ${item.classGroup || "--"} • Số tín chỉ: ${item.numOfCredits} TC`,
+    `Nhóm lớp: ${item.classGroup || "--"} • Số tín chỉ: ${item.numOfCredits}`,
     item.startLesson > 0
       ? `Tiết ${item.startLesson} - ${
           item.startLesson + item.numOfLesson - 1
