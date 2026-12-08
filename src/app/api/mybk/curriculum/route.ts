@@ -39,10 +39,8 @@ export async function POST() {
     const data = await revalidateCurriculumFromMyBk(auth.userId, true);
     return NextResponse.json(data);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Đồng bộ Tiến độ học tập thất bại";
-    return NextResponse.json({ error: message }, { status: 500 });
+    // Đồng bộ lỗi: trả dữ liệu đã lưu trong CSDL kèm cảnh báo
+    const fallback = await getStoredCurriculumProgress(auth.userId).catch(() => null);
+    return errorResponse(error, fallback && fallback.blocks.length > 0 ? fallback : null);
   }
 }

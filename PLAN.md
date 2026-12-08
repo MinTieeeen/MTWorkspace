@@ -189,6 +189,12 @@ Tab "Phân tích" trong Kết quả học tập: **thống kê** (xu hướng GP
 
 Chi tiết và lộ trình A1–A5: xem **`ANALYTICS_PLAN.md`**.
 
+### Phân hệ 10: Thông báo (hộp thông báo trong workspace + Telegram)
+
+Thông báo điểm mới / đổi điểm, lịch thi mới / đổi / nhắc thi, TKB mới / đổi / nhắc giờ học, và sự kiện hệ thống (phiên myBK hết hạn). Có hai kênh: hộp thông báo trong workspace (nguồn chính) và Telegram Bot (kênh đẩy, đúng như dự kiến ban đầu; đã cân nhắc Zalo và không chọn). Cần đồng bộ ngầm, phát hiện thay đổi cho lịch thi / TKB, tùy chọn theo loại × kênh, giờ yên lặng và gộp tin.
+
+Chi tiết, các trường hợp thông báo và lộ trình N0–N6: xem **`NOTIFICATIONS_PLAN.md`**.
+
 ---
 
 ## 3. Kiến Trúc Kỹ Thuật & Công Nghệ Đã Chốt (Confirmed Tech Stack)

@@ -484,3 +484,74 @@ model GradeComponentType {
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
 }
+
+// =====================================================================
+// Thông báo (NOTIFICATIONS_PLAN.md)
+// =====================================================================
+
+/// Một thông báo của người dùng (hộp thông báo trong workspace là nguồn chính)
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  category  String // GRADE | EXAM | TIMETABLE | SYSTEM
+  type      String // mã trường hợp: G1..G6, E1..E6, T1..T6, S1..S4
+  severity  String    @default("normal") // low | normal | high
+  title     String
+  body      String    @db.Text
+  link      String?
+  dataJson  Json?
+  /// Hiện trong hộp thông báo (tắt khi người dùng chỉ muốn nhận qua kênh ngoài)
+  inApp     Boolean   @default(true)
+  /// Chống trùng: cùng người dùng + cùng khóa thì không tạo lại
+  dedupeKey String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  deliveries NotificationDelivery[]
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, inApp, createdAt])
+  @@index([userId, readAt])
+}
+
+/// Hàng đợi gửi thông báo ra kênh ngoài (Telegram) — dùng từ N4
+model NotificationDelivery {
+  id                String    @id @default(cuid())
+  notificationId    String
+  channel           String // TELEGRAM
+  status            String    @default("PENDING") // PENDING | SENT | FAILED | SKIPPED
+  attempts          Int       @default(0)
+  nextAttemptAt     DateTime  @default(now())
+  lastError         String?
+  sentAt            DateTime?
+  providerMessageId String?
+  createdAt         DateTime  @default(now())
+
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, channel])
+  @@index([status, nextAttemptAt])
+}
+
+/// Tùy chọn bật/tắt từng loại thông báo theo kênh (không có dòng = dùng mặc định)
+model NotificationPreference {
+  id          String  @id @default(cuid())
+  userId      String
+  type        String
+  inApp       Boolean
+  telegram    Boolean
+  leadMinutes Int?
+
+  @@unique([userId, type])
+}
+
+/// Cài đặt thông báo chung của người dùng
+model NotificationSettings {
+  userId            String   @id
+  quietStart        String   @default("22:00")
+  quietEnd          String   @default("06:30")
+  hideScores        Boolean  @default(false)
+  silentLowPriority Boolean  @default(true)
+  morningDigestAt   String   @default("06:30")
+  updatedAt         DateTime @updatedAt
+}

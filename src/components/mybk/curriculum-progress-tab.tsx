@@ -77,8 +77,10 @@ function parseRatio(raw: string | undefined | null) {
   return { current, total };
 }
 
-/** Điểm số + điểm chữ trong cùng một ô */
-function ScoreCell({
+const DASH = <span className="text-muted-foreground">—</span>;
+
+/** Hai ô riêng: điểm số và điểm chữ (Miễn / Đạt / Rút nằm ở cột điểm chữ) */
+function ScoreCells({
   score,
   letter,
 }: {
@@ -87,19 +89,38 @@ function ScoreCell({
 }) {
   const text = formatScoreDisplay(score, letter);
   const special = text === "Miễn" || text === "Đạt" || text === "Rút";
-  if (!letter && text === "--") {
-    return <span className="text-muted-foreground">--</span>;
-  }
-  if (special) {
-    return <Badge tone={gradeTone(letter)}>{text}</Badge>;
-  }
   return (
-    <span className="inline-flex items-center gap-2">
-      <span className="min-w-8 font-mono text-sm font-semibold text-foreground">
-        {text}
-      </span>
-      {letter && <Badge tone={gradeTone(letter)}>{letter}</Badge>}
-    </span>
+    <>
+      <td className="whitespace-nowrap px-3 py-3 text-center font-mono text-sm font-semibold text-foreground">
+        {special || text === "--" ? DASH : text}
+      </td>
+      <td className="whitespace-nowrap px-3 py-3 text-center">
+        {special ? (
+          <Badge tone={gradeTone(letter)}>{text}</Badge>
+        ) : letter ? (
+          <Badge tone={gradeTone(letter)}>{letter}</Badge>
+        ) : (
+          DASH
+        )}
+      </td>
+    </>
+  );
+}
+
+function CourseTableHead({ statusLabel }: { statusLabel: string }) {
+  return (
+    <thead>
+      <tr className="border-b text-xs font-semibold text-muted-foreground">
+        <th className="whitespace-nowrap px-5 py-2.5">Mã môn học</th>
+        <th className="px-3 py-2.5">Tên môn học</th>
+        <th className="whitespace-nowrap px-3 py-2.5 text-center">Tín chỉ</th>
+        <th className="whitespace-nowrap px-3 py-2.5 text-center">Điểm số</th>
+        <th className="whitespace-nowrap px-3 py-2.5 text-center">Điểm chữ</th>
+        <th className="whitespace-nowrap px-5 py-2.5 text-right">
+          {statusLabel}
+        </th>
+      </tr>
+    </thead>
   );
 }
 
@@ -433,33 +454,21 @@ export function CurriculumProgressTab({
           )}
         </div>
 
-        <div className="grid grid-cols-1 divide-y border-t sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="grid grid-cols-2 divide-x divide-y border-t sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
           <Stat
-            label="Điểm TBTL theo CTĐT"
+            label="Điểm TBTL CTĐT (hệ 4)"
             value={<span className="text-success-fg">{cpa4}</span>}
-            sub={cpa10 ? `${cpa10} / 10` : undefined}
+          />
+          <Stat label="Điểm TBTL CTĐT (hệ 10)" value={cpa10 || "--"} />
+          <Stat label="Khối đã hoàn tất" value={completedCount} />
+          <Stat label="Tổng số khối" value={blocks.length} />
+          <Stat
+            label={`Môn đang đăng ký HK ${data?.currentSemesterCode ?? ""}`.trim()}
+            value={registeredCount}
           />
           <Stat
-            label="Khối kiến thức hoàn tất"
-            value={
-              <>
-                {completedCount}
-                <span className="ml-1 text-sm font-medium text-muted-foreground">
-                  / {blocks.length}
-                </span>
-              </>
-            }
-          />
-          <Stat
-            label={`Đang đăng ký HK ${data?.currentSemesterCode ?? ""}`.trim()}
-            value={
-              <>
-                {registeredCount}
-                <span className="ml-1 text-sm font-medium text-muted-foreground">
-                  môn
-                </span>
-              </>
-            }
+            label="Tín chỉ đang học"
+            value={inProgress > 0 ? inProgress : "--"}
           />
         </div>
       </section>
@@ -740,16 +749,7 @@ export function CurriculumProgressTab({
                   ) : (
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-[13px]">
-                        <thead>
-                          <tr className="border-b text-xs font-semibold text-muted-foreground">
-                            <th className="px-5 py-2.5">Môn học</th>
-                            <th className="px-3 py-2.5 text-center">Tín chỉ</th>
-                            <th className="px-3 py-2.5">Điểm</th>
-                            <th className="px-5 py-2.5 text-right">
-                              Trạng thái
-                            </th>
-                          </tr>
-                        </thead>
+                        <CourseTableHead statusLabel="Trạng thái" />
                         <tbody className="divide-y">
                           {visibleCourses.map((course) => (
                             <tr
@@ -757,28 +757,25 @@ export function CurriculumProgressTab({
                               onClick={() => openForBlockCourse(course, blk)}
                               className="cursor-pointer transition-colors hover:bg-muted/30"
                             >
-                              {/* Môn: tên, rồi mã */}
-                              <td className="px-5 py-3">
-                                <p className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold text-foreground">
+                              <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-muted-foreground">
+                                {course.subjectCode}
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className="flex flex-wrap items-center gap-2 font-display text-sm font-semibold text-foreground">
                                   {course.subjectName}
                                   {course.isRetakeInCurrentSem && (
                                     <Badge tone="info">Đang cải thiện</Badge>
                                   )}
-                                </p>
-                                <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                                  {course.subjectCode}
-                                </p>
+                                </span>
                               </td>
-                              <td className="px-3 py-3 text-center font-mono font-medium text-foreground">
+                              <td className="whitespace-nowrap px-3 py-3 text-center font-mono font-medium text-foreground">
                                 {course.credits}
                               </td>
-                              <td className="px-3 py-3">
-                                <ScoreCell
-                                  score={course.numericScore}
-                                  letter={course.letterGrade}
-                                />
-                              </td>
-                              <td className="px-5 py-3 text-right">
+                              <ScoreCells
+                                score={course.numericScore}
+                                letter={course.letterGrade}
+                              />
+                              <td className="whitespace-nowrap px-5 py-3 text-right">
                                 {course.isPassed ? (
                                   <Badge tone="success">
                                     {course.freeElectiveRef
@@ -855,14 +852,7 @@ export function CurriculumProgressTab({
           <Collapse open={outsideOpen}>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px]">
-                <thead>
-                  <tr className="border-b text-xs font-semibold text-muted-foreground">
-                    <th className="px-5 py-2.5">Môn học</th>
-                    <th className="px-3 py-2.5 text-center">Tín chỉ</th>
-                    <th className="px-3 py-2.5">Điểm</th>
-                    <th className="px-5 py-2.5 text-right">Ghi nhận</th>
-                  </tr>
-                </thead>
+                <CourseTableHead statusLabel="Ghi nhận" />
                 <tbody className="divide-y">
                   {data.outsideCourses.map((out) => (
                     <tr
@@ -870,21 +860,17 @@ export function CurriculumProgressTab({
                       onClick={() => openForOutside(out)}
                       className="cursor-pointer transition-colors hover:bg-muted/30"
                     >
-                      <td className="px-5 py-3">
-                        <p className="font-display text-sm font-semibold text-foreground">
-                          {out.tenMonHoc}
-                        </p>
-                        <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                          {out.maMonHoc}
-                        </p>
+                      <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-muted-foreground">
+                        {out.maMonHoc}
                       </td>
-                      <td className="px-3 py-3 text-center font-mono font-medium text-foreground">
+                      <td className="px-3 py-3 font-display text-sm font-semibold text-foreground">
+                        {out.tenMonHoc}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-center font-mono font-medium text-foreground">
                         {out.soTinChi}
                       </td>
-                      <td className="px-3 py-3">
-                        <ScoreCell score={out.diemSo} letter={out.diemChu} />
-                      </td>
-                      <td className="px-5 py-3 text-right">
+                      <ScoreCells score={out.diemSo} letter={out.diemChu} />
+                      <td className="whitespace-nowrap px-5 py-3 text-right">
                         {out.countedAsFreeElective ? (
                           <Badge tone="success">
                             <FolderCheck className="h-3 w-3" />

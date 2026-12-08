@@ -1,6 +1,14 @@
 import crypto from "crypto";
 import { prisma } from "./prisma";
-import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import {
+  getMyBkAccountForUser,
+  isSuspiciousShrink,
+  isUnchanged,
+  planMissingDeletes,
+  readMyBkCache,
+  writeMyBkCache,
+  type MissingTracker,
+} from "./mybk-cache";
 import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
 
 const MYBK_SEMESTER_SHORT_API =
@@ -110,6 +118,8 @@ export interface TimetableCacheFile {
   semesters: RawMyBkSemesterOption[];
   schedulesBySemester: Record<string, RawMyBkScheduleItem[]>;
   courseNotes?: Record<string, string>;
+  /** Buổi học có trong CSDL nhưng myBK không trả về, theo học kỳ */
+  missingBySemester?: Record<string, MissingTracker>;
 }
 
 /**
@@ -207,7 +217,8 @@ export function deduplicateScheduleItems<
 
 export function normalizeRawScheduleItem(
   raw: RawMyBkScheduleItem,
-  courseNote?: string | null
+  courseNote?: string | null,
+  fallbackSemesterCode = "20261"
 ): NormalizedTimetableItem {
   const emp = raw.employee;
   const employeeName = emp
@@ -225,7 +236,7 @@ export function normalizeRawScheduleItem(
   return {
     scheduleId: Number(raw.id),
     studentId: String(raw.mssv || ""),
-    semesterYearCode: String(raw.semesterYearCode || "20261"),
+    semesterYearCode: String(raw.semesterYearCode || fallbackSemesterCode),
     semesterYearName: String(
       raw.semesterYearName || "Học kỳ 1 Năm học 2026 - 2027"
     ),
@@ -313,6 +324,29 @@ export function writeTimetableCache(studentId: string, data: TimetableCacheFile)
   return writeMyBkCache(studentId, "TIMETABLE", data);
 }
 
+/** Chỉ cập nhật danh sách học kỳ (khi lịch học trả về rỗng); danh sách rỗng thì bỏ qua */
+async function saveTimetableSemesters(
+  studentId: string,
+  semesters: RawMyBkSemesterOption[]
+) {
+  if (semesters.length === 0) return;
+  const cached = await readTimetableCache(studentId);
+  await writeTimetableCache(studentId, {
+    connected: true,
+    studentId,
+    sinhVienId: cached?.sinhVienId || 211441,
+    lastSyncedAt: cached?.lastSyncedAt || new Date().toISOString(),
+    schedulesBySemester: cached?.schedulesBySemester || {},
+    courseNotes: cached?.courseNotes,
+    missingBySemester: cached?.missingBySemester,
+    semesters,
+    currentSemesterCode:
+      semesters.find((s) => s.isCurrent)?.code.toString() ||
+      cached?.currentSemesterCode ||
+      "20261",
+  });
+}
+
 export function filterRelevantSemesters(
   allSemesters: RawMyBkSemesterOption[]
 ): RawMyBkSemesterOption[] {
@@ -387,6 +421,40 @@ export async function fetchMyBkTimetableFromApi(options: {
 /**
  * Upserts timetable items into PostgreSQL and updates local cache
  */
+function timetableRowData(item: NormalizedTimetableItem) {
+  return {
+    semesterYearCode: item.semesterYearCode,
+    semesterYearName: item.semesterYearName,
+    subjectCode: item.subjectCode,
+    subjectNameVi: item.subjectNameVi,
+    subjectNameEn: item.subjectNameEn,
+    numOfCredits: item.numOfCredits,
+    classGroup: item.classGroup,
+    employeeName: item.employeeName,
+    employeeEmail: item.employeeEmail,
+    roomCode: item.roomCode,
+    buildingCode: item.buildingCode,
+    buildingNote: item.buildingNote,
+    campusCode: item.campusCode,
+    campusNameVi: item.campusNameVi,
+    calendarYear: item.calendarYear,
+    weeksCalendarBegin: item.weeksCalendarBegin,
+    dayOfWeek: item.dayOfWeek,
+    startLesson: item.startLesson,
+    numOfLesson: item.numOfLesson,
+    startTime: item.startTime,
+    endTime: item.endTime,
+    weekSeriesDisplay: item.weekSeriesDisplay,
+    lastUpdatedTime: item.lastUpdatedTime,
+  };
+}
+
+/**
+ * Lưu thời khóa biểu một học kỳ vào CSDL:
+ * - Hàng giống hệt CSDL: bỏ qua. Hàng mới / có thay đổi: ghi.
+ * - Hàng có trong CSDL mà myBK không trả về: KHÔNG xóa ngay (myBK lỗi hay trả thiếu),
+ *   chỉ xóa khi vắng liên tục nhiều lần đồng bộ (xem planMissingDeletes).
+ */
 export async function upsertTimetableItemsToPostgres(
   studentId: string,
   semesterYear: string,
@@ -398,28 +466,63 @@ export async function upsertTimetableItemsToPostgres(
     Object.entries(cached?.courseNotes || {})
   );
 
-  try {
-    const existingDbItems = await prisma.academicTimetableItem.findMany({
-      where: { studentId, semesterYearCode: semesterYear },
-    });
-    for (const row of existingDbItems) {
-      if (row.courseNote) {
-        notesMap.set(row.subjectCode, row.courseNote);
-      }
-    }
-  } catch {
-    // ignore if db offline
+  const existingRows = await prisma.academicTimetableItem.findMany({
+    where: { studentId, semesterYearCode: semesterYear },
+  });
+  for (const row of existingRows) {
+    if (row.courseNote) notesMap.set(row.subjectCode, row.courseNote);
   }
+  const existingById = new Map(existingRows.map((r) => [r.scheduleId, r]));
 
   const dedupedRaw = deduplicateScheduleItems(rawItems);
   const normalized = dedupedRaw.map((raw) =>
     normalizeRawScheduleItem(
       raw,
-      notesMap.get(String(raw.subject?.code || "")) || null
+      notesMap.get(String(raw.subject?.code || "")) || null,
+      semesterYear
     )
   );
 
-  // Update local cache
+  // Hàng vắng mặt: theo dõi, chỉ xóa khi vắng đủ lâu
+  const incomingIds = new Set(normalized.map((i) => String(i.scheduleId)));
+  const { toDelete, next: missingNext } = planMissingDeletes(
+    existingRows.map((r) => String(r.scheduleId)),
+    incomingIds,
+    cached?.missingBySemester?.[semesterYear],
+    isSuspiciousShrink(normalized.length, existingRows.length)
+  );
+  if (toDelete.length > 0) {
+    await prisma.academicTimetableItem.deleteMany({
+      where: { studentId, scheduleId: { in: toDelete.map(Number) } },
+    });
+  }
+
+  // Chỉ ghi hàng mới / thay đổi
+  const changed = normalized.filter(
+    (item) => !isUnchanged(existingById.get(item.scheduleId), timetableRowData(item))
+  );
+  await Promise.all(
+    changed.map((item) =>
+      prisma.academicTimetableItem.upsert({
+        where: {
+          studentId_scheduleId: { studentId, scheduleId: item.scheduleId },
+        },
+        update: timetableRowData(item),
+        create: {
+          studentId,
+          scheduleId: item.scheduleId,
+          ...timetableRowData(item),
+          courseNote: item.courseNote,
+        },
+      })
+    )
+  );
+
+  // Bản sao dự phòng khớp với CSDL: giữ cả các buổi đang vắng nhưng chưa bị xóa
+  const deleted = new Set(toDelete);
+  const keptMissingRaw = (cached?.schedulesBySemester?.[semesterYear] || []).filter(
+    (r) => !incomingIds.has(String(r.id)) && existingById.has(Number(r.id)) && !deleted.has(String(r.id))
+  );
   const nextCache: TimetableCacheFile = {
     connected: true,
     studentId,
@@ -435,99 +538,15 @@ export async function upsertTimetableItemsToPostgres(
         : cached?.semesters || [],
     schedulesBySemester: {
       ...(cached?.schedulesBySemester || {}),
-      [semesterYear]: dedupedRaw,
+      [semesterYear]: [...dedupedRaw, ...keptMissingRaw],
     },
     courseNotes: Object.fromEntries(notesMap.entries()),
+    missingBySemester: {
+      ...(cached?.missingBySemester || {}),
+      [semesterYear]: missingNext,
+    },
   };
   await writeTimetableCache(studentId, nextCache);
-
-  // Clean up any stale duplicate rows in PostgreSQL for this semester before upserting
-  try {
-    const validIds = normalized.map((item) => item.scheduleId);
-    if (validIds.length > 0) {
-      await prisma.academicTimetableItem.deleteMany({
-        where: {
-          studentId,
-          semesterYearCode: semesterYear,
-          scheduleId: { notIn: validIds },
-        },
-      });
-    }
-  } catch {
-    // ignore
-  }
-
-  // Upsert into PostgreSQL
-  try {
-    await Promise.all(
-      normalized.map((item) =>
-        prisma.academicTimetableItem.upsert({
-          where: {
-            studentId_scheduleId: {
-              studentId: item.studentId,
-              scheduleId: item.scheduleId,
-            },
-          },
-          update: {
-            semesterYearCode: item.semesterYearCode,
-            semesterYearName: item.semesterYearName,
-            subjectCode: item.subjectCode,
-            subjectNameVi: item.subjectNameVi,
-            subjectNameEn: item.subjectNameEn,
-            numOfCredits: item.numOfCredits,
-            classGroup: item.classGroup,
-            employeeName: item.employeeName,
-            employeeEmail: item.employeeEmail,
-            roomCode: item.roomCode,
-            buildingCode: item.buildingCode,
-            buildingNote: item.buildingNote,
-            campusCode: item.campusCode,
-            campusNameVi: item.campusNameVi,
-            calendarYear: item.calendarYear,
-            weeksCalendarBegin: item.weeksCalendarBegin,
-            dayOfWeek: item.dayOfWeek,
-            startLesson: item.startLesson,
-            numOfLesson: item.numOfLesson,
-            startTime: item.startTime,
-            endTime: item.endTime,
-            weekSeriesDisplay: item.weekSeriesDisplay,
-            lastUpdatedTime: item.lastUpdatedTime,
-            ...(item.courseNote ? { courseNote: item.courseNote } : {}),
-          },
-          create: {
-            studentId: item.studentId,
-            scheduleId: item.scheduleId,
-            semesterYearCode: item.semesterYearCode,
-            semesterYearName: item.semesterYearName,
-            subjectCode: item.subjectCode,
-            subjectNameVi: item.subjectNameVi,
-            subjectNameEn: item.subjectNameEn,
-            numOfCredits: item.numOfCredits,
-            classGroup: item.classGroup,
-            employeeName: item.employeeName,
-            employeeEmail: item.employeeEmail,
-            roomCode: item.roomCode,
-            buildingCode: item.buildingCode,
-            buildingNote: item.buildingNote,
-            campusCode: item.campusCode,
-            campusNameVi: item.campusNameVi,
-            calendarYear: item.calendarYear,
-            weeksCalendarBegin: item.weeksCalendarBegin,
-            dayOfWeek: item.dayOfWeek,
-            startLesson: item.startLesson,
-            numOfLesson: item.numOfLesson,
-            startTime: item.startTime,
-            endTime: item.endTime,
-            weekSeriesDisplay: item.weekSeriesDisplay,
-            lastUpdatedTime: item.lastUpdatedTime,
-            courseNote: item.courseNote,
-          },
-        })
-      )
-    );
-  } catch {
-    // fallback already written to cache
-  }
 
   return normalized;
 }
@@ -663,7 +682,7 @@ export async function getStoredTimetable(userId: string, semesterYear?: string):
 export async function revalidateTimetableFromMyBk(
   userId: string,
   semesterYear: string,
-  force = false
+  _force = false
 ) {
   const account = await getMyBkAccountForUser(userId).catch(() => null);
 
@@ -678,8 +697,12 @@ export async function revalidateTimetableFromMyBk(
       sinhVienId,
       semesterYear,
     });
-    if (items.length > 0 || force) {
+    if (items.length > 0) {
       await upsertTimetableItemsToPostgres(account.studentId, semesterYear, items, semesters);
+    } else {
+      // myBK trả rỗng (lỗi hoặc học kỳ chưa có lịch): không đụng tới dữ liệu đã lưu,
+      // chỉ cập nhật danh sách học kỳ nếu có.
+      await saveTimetableSemesters(account.studentId, semesters);
     }
   });
 

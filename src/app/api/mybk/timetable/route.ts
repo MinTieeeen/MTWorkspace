@@ -46,6 +46,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const auth = await requireUserId();
   if (auth instanceof NextResponse) return auth;
+  let semesterYear: string | null = null;
   try {
     const body = await request.json();
 
@@ -66,14 +67,16 @@ export async function POST(request: Request) {
       });
     }
 
-    const semesterYear = String(body?.semesterYear || "20261").trim();
+    semesterYear = String(body?.semesterYear || "20261").trim();
     const data = await revalidateTimetableFromMyBk(auth.userId, semesterYear, true);
     return NextResponse.json(data);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Đồng bộ Thời khóa biểu thất bại";
-    return NextResponse.json({ error: message }, { status: 500 });
+    // Đồng bộ lỗi: trả dữ liệu đã lưu trong CSDL kèm cảnh báo (lỗi lưu ghi chú thì báo lỗi thường)
+    if (semesterYear === null) {
+      const message = error instanceof Error ? error.message : "Lưu thất bại";
+      return NextResponse.json({ error: message }, { status: 500 });
+    }
+    const fallback = await getStoredTimetable(auth.userId, semesterYear).catch(() => null);
+    return errorResponse(error, fallback && fallback.items.length > 0 ? fallback : null);
   }
 }

@@ -11,6 +11,7 @@ import { BrandMark } from "./logo";
 import { NextUpChip } from "./next-up-chip";
 import { getPageTitle, openCommandPalette } from "./nav-items";
 import { ThemeToggle } from "./theme-toggle";
+import { NotificationBell } from "@/components/notifications/notification-bell";
 
 /** "Thứ Năm, 26/11 · Tuần 48": tính ở client để không lệch múi giờ khi render server */
 function useTodayLabel() {
@@ -72,6 +73,7 @@ export function Header() {
           </kbd>
         </button>
 
+        <NotificationBell />
         <ThemeToggle />
         <AccountMenu />
       </div>

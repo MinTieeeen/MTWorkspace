@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     } catch (error) {
       // Offline / bảo trì: trả dữ liệu đã lưu kèm cảnh báo + mã lỗi để giao diện báo đúng
       const fallback = await getStoredMyBkTranscript(auth.userId).catch(() => null);
-      return errorResponse(error, fallback);
+      return errorResponse(error, fallback?.connected ? fallback : null);
     }
   }
 
@@ -33,15 +33,9 @@ export async function POST() {
   try {
     const payload = await backgroundRevalidateMyBkTranscript(auth.userId, true);
     return NextResponse.json(payload);
-  } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Đồng bộ dữ liệu myBK thất bại",
-      },
-      { status: 400 }
-    );
+  } catch (error) {
+    // Đồng bộ lỗi: trả bảng điểm đã lưu trong CSDL kèm cảnh báo
+    const fallback = await getStoredMyBkTranscript(auth.userId).catch(() => null);
+    return errorResponse(error, fallback?.connected ? fallback : null);
   }
 }

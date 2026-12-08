@@ -151,6 +151,14 @@ export async function GET(request: NextRequest) {
       },
     });
 
+    // Đăng nhập lại Google HCMUT: cho hệ thống đồ án thử đăng nhập lại từ đầu
+    if (accountType === "HCMUT") {
+      await prisma.projectCseConnection.updateMany({
+        where: { userId: targetUserId, authState: "NEEDS_REAUTH" },
+        data: { authState: "OK", authFailCount: 0, lastError: null },
+      });
+    }
+
     const target = new URL(state.next, request.url);
     if (state.caps.length > 0) {
       // Người dùng có thể bỏ chọn quyền trên màn đồng ý của Google

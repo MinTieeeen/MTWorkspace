@@ -448,36 +448,24 @@ export default function AcademicResultsPage() {
               {data?.studentInfo?.malop && ` · Lớp ${data.studentInfo.malop}`}
             </p>
           </div>
-          <div className="grid grid-cols-1 divide-y sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <Stat
-              label="Điểm TBTL"
-              sub={cpaHe10 ? `${cpaHe10} / 10` : undefined}
-            >
+          <div className="grid grid-cols-2 divide-x divide-y sm:grid-cols-3 lg:grid-cols-6 lg:divide-y-0">
+            <Stat label="Điểm TBTL (hệ 4)">
               <span className="text-success-fg">{cpa}</span>
             </Stat>
-            <Stat label="Tín chỉ tích lũy">
-              {totalCredits !== "--" ? (
-                <>
-                  {totalCredits}
-                  <span className="ml-1 text-sm font-medium text-muted-foreground">
-                    Tín chỉ
-                  </span>
-                </>
+            <Stat label="Điểm TBTL (hệ 10)">{cpaHe10 || "--"}</Stat>
+            <Stat label="Tín chỉ tích lũy">{totalCredits}</Stat>
+            <Stat label={`GPA HK ${latestCode || "gần nhất"} (hệ 4)`}>
+              <span className="text-primary">{latestGpa}</span>
+            </Stat>
+            <Stat label={`GPA HK ${latestCode || "gần nhất"} (hệ 10)`}>
+              {latestGpa10 || "--"}
+            </Stat>
+            <Stat label={`Điểm chữ HK ${latestCode || "gần nhất"}`}>
+              {latestGpaLetter ? (
+                <Badge tone={gradeTone(latestGpaLetter)}>{latestGpaLetter}</Badge>
               ) : (
                 "--"
               )}
-            </Stat>
-            <Stat
-              label={`GPA học kỳ ${latestCode || "gần nhất"}`}
-              sub={
-                latestGpa10
-                  ? `${latestGpa10} / 10${
-                      latestGpaLetter ? ` · ${latestGpaLetter}` : ""
-                    }`
-                  : undefined
-              }
-            >
-              <span className="text-primary">{latestGpa}</span>
             </Stat>
           </div>
         </section>
@@ -625,10 +613,23 @@ export default function AcademicResultsPage() {
                         <table className="w-full text-left text-[13px]">
                           <thead>
                             <tr className="border-b text-xs font-semibold text-muted-foreground">
-                              <th className="px-5 py-2.5">Môn học</th>
-                              <th className="px-3 py-2.5 text-center">Tín chỉ</th>
-                              <th className="px-3 py-2.5">Điểm</th>
-                              <th className="hidden px-5 py-2.5 sm:table-cell">
+                              <th className="whitespace-nowrap px-5 py-2.5">
+                                Mã môn học
+                              </th>
+                              <th className="px-3 py-2.5">Tên môn học</th>
+                              <th className="whitespace-nowrap px-3 py-2.5">
+                                Nhóm
+                              </th>
+                              <th className="whitespace-nowrap px-3 py-2.5 text-center">
+                                Tín chỉ
+                              </th>
+                              <th className="whitespace-nowrap px-3 py-2.5 text-center">
+                                Điểm số
+                              </th>
+                              <th className="whitespace-nowrap px-3 py-2.5 text-center">
+                                Điểm chữ
+                              </th>
+                              <th className="whitespace-nowrap px-5 py-2.5">
                                 Ghi chú
                               </th>
                             </tr>
@@ -651,26 +652,28 @@ export default function AcademicResultsPage() {
                                   onClick={() => openCourse(course, sem)}
                                   className="cursor-pointer transition-colors hover:bg-muted/30"
                                 >
-                                  {/* Môn: tên, rồi mã · nhóm */}
-                                  <td className="px-5 py-3">
-                                    <p className="flex items-center gap-2 font-display text-sm font-semibold text-foreground">
+                                  <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-muted-foreground">
+                                    {course.maMonHoc}
+                                  </td>
+
+                                  <td className="px-3 py-3">
+                                    <span className="flex items-center gap-2 font-display text-sm font-semibold text-foreground">
                                       {course.tenMonHoc}
                                       {course.isNewUpdate && (
                                         <Badge tone="success">Mới</Badge>
                                       )}
-                                    </p>
-                                    <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                                      {course.maMonHoc}
-                                      {course.nhomTo &&
-                                        ` · Nhóm ${
-                                          course.nhomThucHanh
-                                            ? `${course.nhomTo}-${course.nhomThucHanh}`
-                                            : course.nhomTo
-                                        }`}
-                                    </p>
+                                    </span>
                                   </td>
 
-                                  <td className="px-3 py-3 text-center font-mono font-medium text-foreground">
+                                  <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-muted-foreground">
+                                    {course.nhomTo
+                                      ? course.nhomThucHanh
+                                        ? `${course.nhomTo}-${course.nhomThucHanh}`
+                                        : course.nhomTo
+                                      : "—"}
+                                  </td>
+
+                                  <td className="whitespace-nowrap px-3 py-3 text-center font-mono font-medium text-foreground">
                                     {course.soTinChi}
                                     {course.soTinChi === 0 &&
                                       course.soTinChiHocPhan &&
@@ -681,27 +684,29 @@ export default function AcademicResultsPage() {
                                       )}
                                   </td>
 
-                                  {/* Điểm: số + chữ trong một ô */}
-                                  <td className="px-3 py-3">
+                                  <td className="whitespace-nowrap px-3 py-3 text-center font-mono text-sm font-semibold text-foreground">
+                                    {special ? (
+                                      <span className="text-muted-foreground">—</span>
+                                    ) : (
+                                      score
+                                    )}
+                                  </td>
+
+                                  <td className="whitespace-nowrap px-3 py-3 text-center">
                                     {special ? (
                                       <Badge tone={gradeTone(course.diemChu)}>
                                         {score}
                                       </Badge>
+                                    ) : course.diemChu ? (
+                                      <Badge tone={gradeTone(course.diemChu)}>
+                                        {course.diemChu}
+                                      </Badge>
                                     ) : (
-                                      <span className="inline-flex items-center gap-2">
-                                        <span className="min-w-8 font-mono text-sm font-semibold text-foreground">
-                                          {score}
-                                        </span>
-                                        {course.diemChu && (
-                                          <Badge tone={gradeTone(course.diemChu)}>
-                                            {course.diemChu}
-                                          </Badge>
-                                        )}
-                                      </span>
+                                      <span className="text-muted-foreground">—</span>
                                     )}
                                   </td>
 
-                                  <td className="hidden px-5 py-3 text-xs text-muted-foreground sm:table-cell">
+                                  <td className="px-5 py-3 text-xs text-muted-foreground">
                                     {note || "—"}
                                   </td>
                                 </tr>
@@ -742,32 +747,44 @@ export default function AcademicResultsPage() {
                   />
                 </button>
                 <Collapse open={otherOpen}>
-                  <ul className="divide-y">
-                    {visibleOther.map((oth, idx) => (
-                      <li key={`other-${oth.maHocKy}-${oth.maMonHoc}-${idx}`}>
-                        <button
-                          type="button"
-                          onClick={() => openOther(oth)}
-                          className="grid w-full grid-cols-[4.5rem_1fr_auto] items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-muted/30"
-                        >
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {oth.maHocKy}
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block truncate font-display text-sm font-semibold text-foreground">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[13px]">
+                      <thead>
+                        <tr className="border-b text-xs font-semibold text-muted-foreground">
+                          <th className="whitespace-nowrap px-5 py-2.5">Học kỳ</th>
+                          <th className="whitespace-nowrap px-3 py-2.5">
+                            Mã môn học
+                          </th>
+                          <th className="px-3 py-2.5">Tên môn học</th>
+                          <th className="whitespace-nowrap px-5 py-2.5">Kết quả</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {visibleOther.map((oth, idx) => (
+                          <tr
+                            key={`other-${oth.maHocKy}-${oth.maMonHoc}-${idx}`}
+                            onClick={() => openOther(oth)}
+                            className="cursor-pointer transition-colors hover:bg-muted/30"
+                          >
+                            <td className="whitespace-nowrap px-5 py-3 font-mono text-xs text-muted-foreground">
+                              {oth.maHocKy}
+                            </td>
+                            <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-muted-foreground">
+                              {oth.maMonHoc}
+                            </td>
+                            <td className="px-3 py-3 font-display text-sm font-semibold text-foreground">
                               {oth.tenMonHoc && oth.tenMonHoc !== "--"
                                 ? oth.tenMonHoc
-                                : `Chứng chỉ / Điều kiện (${oth.maMonHoc})`}
-                            </span>
-                            <span className="block font-mono text-xs text-muted-foreground">
-                              {oth.maMonHoc}
-                            </span>
-                          </span>
-                          <Badge tone="success">{oth.ghiChu || "Đạt"}</Badge>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                                : "Chứng chỉ / Điều kiện"}
+                            </td>
+                            <td className="whitespace-nowrap px-5 py-3">
+                              <Badge tone="success">{oth.ghiChu || "Đạt"}</Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </Collapse>
               </section>
             )}

@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  CloudOff,
+  ShieldAlert,
+  type LucideIcon,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { STATE_LABEL, type ConnState } from "@/lib/connections/types";
 
@@ -50,6 +58,27 @@ export function StateBadge({ state, className }: { state: ConnState; className?:
     >
       <StatusDot state={state} />
       {STATE_LABEL[state]}
+    </span>
+  );
+}
+
+const ICON: Record<ConnState | "OK", { icon: LucideIcon; cls: string }> = {
+  OK: { icon: CheckCircle2, cls: "text-success-fg" },
+  CONNECTED: { icon: CheckCircle2, cls: "text-success-fg" },
+  NOT_CONNECTED: { icon: CircleDashed, cls: "text-muted-foreground/60" },
+  BACKOFF: { icon: CloudOff, cls: "text-muted-foreground" },
+  MISSING_SCOPE: { icon: ShieldAlert, cls: "text-info-fg" },
+  NEEDS_REAUTH: { icon: AlertTriangle, cls: "text-warning-fg" },
+};
+
+/** Trạng thái dạng biểu tượng (có tooltip + nhãn cho trình đọc màn hình) */
+export function StateIcon({ state, className }: { state: ConnState | "OK"; className?: string }) {
+  const { icon: Icon, cls } = ICON[state];
+  const label = state === "OK" ? "Mọi kết nối đều ổn" : STATE_LABEL[state];
+  return (
+    <span title={label} className={cn("inline-flex shrink-0", cls, className)}>
+      <Icon className="h-4 w-4" aria-hidden />
+      <span className="sr-only">{label}</span>
     </span>
   );
 }

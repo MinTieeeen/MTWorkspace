@@ -94,7 +94,16 @@ export function isActiveHref(href: string, pathname: string): boolean {
   return href === "/" ? pathname === "/" : pathname.startsWith(href);
 }
 
+/** Trang không nằm trên dock */
+const EXTRA_TITLES: [string, string][] = [
+  ["/settings/notifications", "Cài đặt thông báo"],
+  ["/settings/connections", "Kết nối tài khoản"],
+  ["/notifications", "Thông báo"],
+];
+
 export function getPageTitle(pathname: string): string {
+  const extra = EXTRA_TITLES.find(([p]) => pathname === p || pathname.startsWith(`${p}/`));
+  if (extra) return extra[1];
   return NAV_ITEMS.find((n) => isActiveHref(n.href, pathname))?.title ?? "MTWorkspace";
 }
 

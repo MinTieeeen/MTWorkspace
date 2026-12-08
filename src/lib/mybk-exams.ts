@@ -1,6 +1,14 @@
 import crypto from "crypto";
 import { prisma } from "./prisma";
-import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import {
+  getMyBkAccountForUser,
+  isSuspiciousShrink,
+  isUnchanged,
+  planMissingDeletes,
+  readMyBkCache,
+  writeMyBkCache,
+  type MissingTracker,
+} from "./mybk-cache";
 import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
 import {
   filterRelevantSemesters,
@@ -101,6 +109,8 @@ interface ExamsCacheFile {
   examsBySemester: Record<string, RawMyBkExamItem[]>;
   prepStatuses?: Record<string, ExamPrepStatus>;
   personalNotes?: Record<string, string>;
+  /** Ca thi có trong CSDL nhưng myBK không trả về, theo học kỳ */
+  missingBySemester?: Record<string, MissingTracker>;
 }
 
 /**
@@ -260,6 +270,26 @@ export function writeExamsCache(studentId: string, data: ExamsCacheFile) {
   return writeMyBkCache(studentId, "EXAMS", data);
 }
 
+/** Chỉ cập nhật danh sách học kỳ (khi lịch thi trả về rỗng); danh sách rỗng thì bỏ qua */
+async function saveExamSemesters(studentId: string, semesters: RawMyBkSemesterOption[]) {
+  if (semesters.length === 0) return;
+  const cached = await readExamsCache(studentId);
+  await writeExamsCache(studentId, {
+    connected: true,
+    studentId,
+    lastSyncedAt: cached?.lastSyncedAt || new Date().toISOString(),
+    examsBySemester: cached?.examsBySemester || {},
+    prepStatuses: cached?.prepStatuses,
+    personalNotes: cached?.personalNotes,
+    missingBySemester: cached?.missingBySemester,
+    semesters,
+    currentSemesterCode:
+      semesters.find((s) => s.isCurrent)?.code.toString() ||
+      cached?.currentSemesterCode ||
+      "20261",
+  });
+}
+
 export async function fetchMyBkExamsFromApi(options: {
   jwtToken: string;
   studentId: string;
@@ -303,12 +333,16 @@ export async function fetchMyBkExamsFromApi(options: {
     throw new Error(`EXAM_API_REJECTED:${examRes.status}`);
   }
 
-  const examJson = await examRes.json();
-  const rawList: RawMyBkExamItem[] = Array.isArray(examJson?.data?.data)
+  const examJson = await examRes.json().catch(() => null);
+  const rawList: RawMyBkExamItem[] | null = Array.isArray(examJson?.data?.data)
     ? examJson.data.data
     : Array.isArray(examJson?.data)
     ? examJson.data
-    : [];
+    : null;
+  // Phản hồi không có danh sách lịch thi (myBK lỗi / bảo trì): báo lỗi, không coi là "không có lịch thi"
+  if (!rawList) {
+    throw new Error(`EXAM_API_REJECTED:${examJson?.code ?? "INVALID"}`);
+  }
 
   let semesters: RawMyBkSemesterOption[] = [];
   if (semRes && semRes.ok) {
@@ -324,6 +358,44 @@ export async function fetchMyBkExamsFromApi(options: {
   };
 }
 
+function examRowData(item: NormalizedExamItem) {
+  return {
+    semesterYearCode: item.semesterYearCode,
+    semesterYearName: item.semesterYearName,
+    academicYear: item.academicYear,
+    semester: item.semester,
+    subjectId: item.subjectId,
+    subjectCode: item.subjectCode,
+    subjectName: item.subjectName,
+    numOfCredits: item.numOfCredits,
+    classGroup: item.classGroup,
+    examType: item.examType,
+    examDate: item.examDate,
+    dayOfWeek: item.dayOfWeek,
+    weekNumber: item.weekNumber,
+    startLesson: item.startLesson,
+    numOfLesson: item.numOfLesson,
+    endLesson: item.endLesson,
+    startTimeRaw: item.startTimeRaw,
+    startTime: item.startTime,
+    endTime: item.endTime,
+    durationMinutes: item.durationMinutes,
+    campusCode: item.campusCode,
+    buildingCode: item.buildingCode,
+    roomCode: item.roomCode,
+    seatOrder: item.seatOrder,
+    gradeDeadline: item.gradeDeadline,
+    examNote: item.examNote,
+    lastUpdatedTime: item.lastUpdatedTime,
+  };
+}
+
+/**
+ * Lưu lịch thi một học kỳ vào CSDL:
+ * - Ca thi giống hệt CSDL: bỏ qua. Ca thi mới / có thay đổi: ghi.
+ * - Ca thi có trong CSDL mà myBK không trả về: KHÔNG xóa ngay,
+ *   chỉ xóa khi vắng liên tục nhiều lần đồng bộ (xem planMissingDeletes).
+ */
 export async function upsertExamItemsToPostgres(
   studentId: string,
   semesterYear: string,
@@ -338,19 +410,17 @@ export async function upsertExamItemsToPostgres(
     Object.entries(cached?.personalNotes || {})
   );
 
-  try {
-    const existingRows = await prisma.academicExamItem.findMany({
-      where: { studentId, semesterYearCode: semesterYear },
-    });
-    for (const r of existingRows) {
-      prepMap.set(String(r.examId), r.prepStatus as ExamPrepStatus);
-      if (r.personalNote) {
-        notesMap.set(String(r.examId), r.personalNote);
-      }
-    }
-  } catch {
-    // ignore if db offline
+  const existingRows =
+    semesterYear === "ALL"
+      ? []
+      : await prisma.academicExamItem.findMany({
+          where: { studentId, semesterYearCode: semesterYear },
+        });
+  for (const r of existingRows) {
+    prepMap.set(String(r.examId), r.prepStatus as ExamPrepStatus);
+    if (r.personalNote) notesMap.set(String(r.examId), r.personalNote);
   }
+  const existingById = new Map(existingRows.map((r) => [r.examId, r]));
 
   const dedupedRaw = deduplicateExamItems(rawItems);
   const normalized = dedupedRaw.map((raw) =>
@@ -361,6 +431,45 @@ export async function upsertExamItemsToPostgres(
     )
   );
 
+  // Ca thi vắng mặt: theo dõi, chỉ xóa khi vắng đủ lâu
+  const incomingIds = new Set(normalized.map((i) => String(i.examId)));
+  const { toDelete, next: missingNext } = planMissingDeletes(
+    existingRows.map((r) => String(r.examId)),
+    incomingIds,
+    cached?.missingBySemester?.[semesterYear],
+    isSuspiciousShrink(normalized.length, existingRows.length)
+  );
+  if (toDelete.length > 0) {
+    await prisma.academicExamItem.deleteMany({
+      where: { studentId, examId: { in: toDelete.map(Number) } },
+    });
+  }
+
+  // Chỉ ghi ca thi mới / thay đổi (không đụng tới tiến độ ôn thi, ghi chú của người dùng)
+  const changed = normalized.filter(
+    (item) => !isUnchanged(existingById.get(item.examId), examRowData(item))
+  );
+  await Promise.all(
+    changed.map((item) =>
+      prisma.academicExamItem.upsert({
+        where: { studentId_examId: { studentId, examId: item.examId } },
+        update: examRowData(item),
+        create: {
+          studentId,
+          examId: item.examId,
+          ...examRowData(item),
+          personalNote: item.personalNote,
+          prepStatus: item.prepStatus,
+        },
+      })
+    )
+  );
+
+  // Bản sao dự phòng khớp với CSDL: giữ cả các ca thi đang vắng nhưng chưa bị xóa
+  const deleted = new Set(toDelete);
+  const keptMissingRaw = (cached?.examsBySemester?.[semesterYear] || []).filter(
+    (r) => !incomingIds.has(String(r.ID)) && existingById.has(Number(r.ID)) && !deleted.has(String(r.ID))
+  );
   const nextCache: ExamsCacheFile = {
     connected: true,
     studentId,
@@ -373,102 +482,16 @@ export async function upsertExamItemsToPostgres(
       semesters && semesters.length > 0 ? semesters : cached?.semesters || [],
     examsBySemester: {
       ...(cached?.examsBySemester || {}),
-      [semesterYear]: dedupedRaw,
+      [semesterYear]: [...dedupedRaw, ...keptMissingRaw],
     },
     prepStatuses: Object.fromEntries(prepMap.entries()),
     personalNotes: Object.fromEntries(notesMap.entries()),
+    missingBySemester: {
+      ...(cached?.missingBySemester || {}),
+      [semesterYear]: missingNext,
+    },
   };
   await writeExamsCache(studentId, nextCache);
-
-  try {
-    const validExamIds = normalized.map((i) => i.examId);
-    if (validExamIds.length > 0 && semesterYear !== "ALL") {
-      await prisma.academicExamItem.deleteMany({
-        where: {
-          studentId,
-          semesterYearCode: semesterYear,
-          examId: { notIn: validExamIds },
-        },
-      });
-    }
-
-    await Promise.all(
-      normalized.map((item) =>
-        prisma.academicExamItem.upsert({
-          where: {
-            studentId_examId: {
-              studentId: item.studentId,
-              examId: item.examId,
-            },
-          },
-          update: {
-            semesterYearCode: item.semesterYearCode,
-            semesterYearName: item.semesterYearName,
-            academicYear: item.academicYear,
-            semester: item.semester,
-            subjectId: item.subjectId,
-            subjectCode: item.subjectCode,
-            subjectName: item.subjectName,
-            numOfCredits: item.numOfCredits,
-            classGroup: item.classGroup,
-            examType: item.examType,
-            examDate: item.examDate,
-            dayOfWeek: item.dayOfWeek,
-            weekNumber: item.weekNumber,
-            startLesson: item.startLesson,
-            numOfLesson: item.numOfLesson,
-            endLesson: item.endLesson,
-            startTimeRaw: item.startTimeRaw,
-            startTime: item.startTime,
-            endTime: item.endTime,
-            durationMinutes: item.durationMinutes,
-            campusCode: item.campusCode,
-            buildingCode: item.buildingCode,
-            roomCode: item.roomCode,
-            seatOrder: item.seatOrder,
-            gradeDeadline: item.gradeDeadline,
-            examNote: item.examNote,
-            lastUpdatedTime: item.lastUpdatedTime,
-          },
-          create: {
-            studentId: item.studentId,
-            examId: item.examId,
-            semesterYearCode: item.semesterYearCode,
-            semesterYearName: item.semesterYearName,
-            academicYear: item.academicYear,
-            semester: item.semester,
-            subjectId: item.subjectId,
-            subjectCode: item.subjectCode,
-            subjectName: item.subjectName,
-            numOfCredits: item.numOfCredits,
-            classGroup: item.classGroup,
-            examType: item.examType,
-            examDate: item.examDate,
-            dayOfWeek: item.dayOfWeek,
-            weekNumber: item.weekNumber,
-            startLesson: item.startLesson,
-            numOfLesson: item.numOfLesson,
-            endLesson: item.endLesson,
-            startTimeRaw: item.startTimeRaw,
-            startTime: item.startTime,
-            endTime: item.endTime,
-            durationMinutes: item.durationMinutes,
-            campusCode: item.campusCode,
-            buildingCode: item.buildingCode,
-            roomCode: item.roomCode,
-            seatOrder: item.seatOrder,
-            gradeDeadline: item.gradeDeadline,
-            examNote: item.examNote,
-            personalNote: item.personalNote,
-            prepStatus: item.prepStatus,
-            lastUpdatedTime: item.lastUpdatedTime,
-          },
-        })
-      )
-    );
-  } catch {
-    // fallback already written to cache
-  }
 
   return normalized;
 }
@@ -611,7 +634,7 @@ export async function getStoredExams(userId: string, semesterYear?: string): Pro
 export async function revalidateExamsFromMyBk(
   userId: string,
   semesterYear: string,
-  force = false
+  _force = false
 ) {
   const account = await getMyBkAccountForUser(userId).catch(() => null);
 
@@ -625,8 +648,11 @@ export async function revalidateExamsFromMyBk(
       studentId: account.studentId,
       semesterYear,
     });
-    if (items.length > 0 || force) {
+    if (items.length > 0) {
       await upsertExamItemsToPostgres(account.studentId, semesterYear, items, semesters);
+    } else {
+      // Rỗng (chưa có lịch thi hoặc myBK lỗi): giữ nguyên lịch thi đã lưu, chỉ cập nhật học kỳ
+      await saveExamSemesters(account.studentId, semesters);
     }
   });
 

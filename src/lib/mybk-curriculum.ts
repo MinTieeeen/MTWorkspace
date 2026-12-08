@@ -382,7 +382,8 @@ export async function fetchMyBkCurriculumFromApi(
 ): Promise<{
   overview: CurriculumOverview | null;
   rawItems: RawMyBkCurriculumItem[];
-  outsideCourses: RawMyBkOutsideCourse[];
+  /** null = API môn ngoài CTĐT lỗi (khác [] = thật sự không có môn nào) */
+  outsideCourses: RawMyBkOutsideCourse[] | null;
 }> {
   const cleanToken = jwtToken.replace(/^Bearer\s+/i, "").trim();
   const makeHeaders = () => ({
@@ -436,7 +437,7 @@ export async function fetchMyBkCurriculumFromApi(
     rawItems: listJson.data as RawMyBkCurriculumItem[],
     outsideCourses: Array.isArray(outJson?.data)
       ? (outJson.data as RawMyBkOutsideCourse[])
-      : [],
+      : null,
   };
 }
 
@@ -486,114 +487,120 @@ export async function upsertCurriculumToPostgres(
   studentId: string,
   overview: CurriculumOverview | null,
   rawItems: RawMyBkCurriculumItem[],
-  outsideCourses: RawMyBkOutsideCourse[]
+  outsideCourses: RawMyBkOutsideCourse[] | null
 ) {
   const nowIso = new Date().toISOString();
+  const cached = await readCurriculumCache(studentId);
+
+  // myBK trả thiếu quá nửa số môn so với CSDL: coi là lỗi, giữ nguyên dữ liệu đã lưu
+  const storedCount = await prisma.academicCurriculumItem.count({ where: { studentId } });
+  if (storedCount > 0 && rawItems.length * 2 < storedCount) {
+    throw new Error("CURRICULUM_EMPTY_DATA");
+  }
+
+  // Lỗi ghi CSDL được ném ra ngoài: API trả dữ liệu đã lưu kèm cảnh báo
+  if (overview) {
+    await prisma.myBkAccount.update({
+      where: { studentId },
+      data: {
+        curriculumInfoJson: JSON.stringify(overview),
+      },
+    });
+  }
+
+  await Promise.all(
+    rawItems.map((r) => {
+      const uniqueKey = String(
+        r.uniqueid || `${r.mamonhoc || "EMPTY"}_${r.khoikienthucid}`
+      );
+      const isReq = String(r.khoikienthucbatbuoc) === "1";
+      const cleanType = stripHtmlTags(r.loaikhoikienthuc);
+      const blockTypeLabel = isReq
+        ? "Bắt buộc"
+        : cleanType.toLowerCase().includes("tự chọn")
+        ? "Tự chọn"
+        : "Bắt buộc";
+
+      return prisma.academicCurriculumItem.upsert({
+        where: {
+          studentId_uniqueKey: {
+            studentId,
+            uniqueKey,
+          },
+        },
+        update: {
+          stt: Number(r.stt || 0),
+          blockId: Number(r.khoikienthucid || 0),
+          blockCode: String(r.loainhomkhoikienthuc || ""),
+          blockName: String(r.tenkhoikienthuc || ""),
+          blockTypeLabel,
+          isRequiredBlock: isReq,
+          isBlockCompleted: String(r.hoanthanh) === "1",
+          requiredCredits: Number(r.tcyeucau || 0),
+          earnedCredits: Number(r.tcdat || 0),
+          requiredSubjects: Number(r.mhyeucau || 0),
+          earnedSubjects: Number(r.mhdat || 0),
+          subjectId: r.monhocid,
+          subjectCode: r.mamonhoc,
+          subjectName: r.tenmonhoc,
+          credits: r.sotc,
+          numericScore:
+            r.diemso !== null && r.diemso !== undefined
+              ? Number(r.diemso)
+              : null,
+          letterGrade: r.diemchu,
+          isPassed: String(r.diemdat) === "1",
+          isEffective: String(r.hieuluc) === "1",
+          freeElectiveRef:
+            r.xetchontctd !== null && r.xetchontctd !== undefined
+              ? String(r.xetchontctd)
+              : null,
+          note: r.ghichu,
+        },
+        create: {
+          studentId,
+          uniqueKey,
+          stt: Number(r.stt || 0),
+          blockId: Number(r.khoikienthucid || 0),
+          blockCode: String(r.loainhomkhoikienthuc || ""),
+          blockName: String(r.tenkhoikienthuc || ""),
+          blockTypeLabel,
+          isRequiredBlock: isReq,
+          isBlockCompleted: String(r.hoanthanh) === "1",
+          requiredCredits: Number(r.tcyeucau || 0),
+          earnedCredits: Number(r.tcdat || 0),
+          requiredSubjects: Number(r.mhyeucau || 0),
+          earnedSubjects: Number(r.mhdat || 0),
+          subjectId: r.monhocid,
+          subjectCode: r.mamonhoc,
+          subjectName: r.tenmonhoc,
+          credits: r.sotc,
+          numericScore:
+            r.diemso !== null && r.diemso !== undefined
+              ? Number(r.diemso)
+              : null,
+          letterGrade: r.diemchu,
+          isPassed: String(r.diemdat) === "1",
+          isEffective: String(r.hieuluc) === "1",
+          freeElectiveRef:
+            r.xetchontctd !== null && r.xetchontctd !== undefined
+              ? String(r.xetchontctd)
+              : null,
+          note: r.ghichu,
+        },
+      });
+    })
+  );
+
+  // Ghi bản sao sau khi CSDL đã lưu xong. Phần myBK không trả được thì giữ dữ liệu cũ.
   await writeCurriculumCache(studentId, {
     connected: true,
     studentId,
     lastSyncedAt: nowIso,
-    overview,
+    overview: overview ?? cached?.overview ?? null,
     rawItems,
-    outsideCourses,
+    outsideCourses: outsideCourses ?? cached?.outsideCourses ?? [],
   });
-
-  try {
-    if (overview) {
-      await prisma.myBkAccount.update({
-        where: { studentId },
-        data: {
-          curriculumInfoJson: JSON.stringify(overview),
-        },
-      });
-    }
-
-    await Promise.all(
-      rawItems.map((r) => {
-        const uniqueKey = String(
-          r.uniqueid || `${r.mamonhoc || "EMPTY"}_${r.khoikienthucid}`
-        );
-        const isReq = String(r.khoikienthucbatbuoc) === "1";
-        const cleanType = stripHtmlTags(r.loaikhoikienthuc);
-        const blockTypeLabel = isReq
-          ? "Bắt buộc"
-          : cleanType.toLowerCase().includes("tự chọn")
-          ? "Tự chọn"
-          : "Bắt buộc";
-
-        return prisma.academicCurriculumItem.upsert({
-          where: {
-            studentId_uniqueKey: {
-              studentId,
-              uniqueKey,
-            },
-          },
-          update: {
-            stt: Number(r.stt || 0),
-            blockId: Number(r.khoikienthucid || 0),
-            blockCode: String(r.loainhomkhoikienthuc || ""),
-            blockName: String(r.tenkhoikienthuc || ""),
-            blockTypeLabel,
-            isRequiredBlock: isReq,
-            isBlockCompleted: String(r.hoanthanh) === "1",
-            requiredCredits: Number(r.tcyeucau || 0),
-            earnedCredits: Number(r.tcdat || 0),
-            requiredSubjects: Number(r.mhyeucau || 0),
-            earnedSubjects: Number(r.mhdat || 0),
-            subjectId: r.monhocid,
-            subjectCode: r.mamonhoc,
-            subjectName: r.tenmonhoc,
-            credits: r.sotc,
-            numericScore:
-              r.diemso !== null && r.diemso !== undefined
-                ? Number(r.diemso)
-                : null,
-            letterGrade: r.diemchu,
-            isPassed: String(r.diemdat) === "1",
-            isEffective: String(r.hieuluc) === "1",
-            freeElectiveRef:
-              r.xetchontctd !== null && r.xetchontctd !== undefined
-                ? String(r.xetchontctd)
-                : null,
-            note: r.ghichu,
-          },
-          create: {
-            studentId,
-            uniqueKey,
-            stt: Number(r.stt || 0),
-            blockId: Number(r.khoikienthucid || 0),
-            blockCode: String(r.loainhomkhoikienthuc || ""),
-            blockName: String(r.tenkhoikienthuc || ""),
-            blockTypeLabel,
-            isRequiredBlock: isReq,
-            isBlockCompleted: String(r.hoanthanh) === "1",
-            requiredCredits: Number(r.tcyeucau || 0),
-            earnedCredits: Number(r.tcdat || 0),
-            requiredSubjects: Number(r.mhyeucau || 0),
-            earnedSubjects: Number(r.mhdat || 0),
-            subjectId: r.monhocid,
-            subjectCode: r.mamonhoc,
-            subjectName: r.tenmonhoc,
-            credits: r.sotc,
-            numericScore:
-              r.diemso !== null && r.diemso !== undefined
-                ? Number(r.diemso)
-                : null,
-            letterGrade: r.diemchu,
-            isPassed: String(r.diemdat) === "1",
-            isEffective: String(r.hieuluc) === "1",
-            freeElectiveRef:
-              r.xetchontctd !== null && r.xetchontctd !== undefined
-                ? String(r.xetchontctd)
-                : null,
-            note: r.ghichu,
-          },
-        });
-      })
-    );
-  } catch {
-    // fallback already written to cache
-  }
 }
 
 export async function getStoredCurriculumProgress(

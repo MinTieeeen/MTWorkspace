@@ -1,8 +1,10 @@
 import crypto from "crypto";
+import { notifyMany, type NotifyInput } from "./notifications/notify";
+import { gradeEvents } from "./notifications/grade-events";
 import type { MyBkAccount } from "@prisma/client";
 import { prisma } from "./prisma";
 import { classifyError } from "./api-error";
-import { getMyBkAccountForUser, readMyBkCache, writeMyBkCache } from "./mybk-cache";
+import { getMyBkAccountForUser, isUnchanged, readMyBkCache, writeMyBkCache } from "./mybk-cache";
 import { decryptCredential, encryptCredential } from "./auth/credential-crypto";
 
 const MYBK_CAS_SERVICE = "https://mybk.hcmut.edu.vn/app/login/cas";
@@ -703,6 +705,8 @@ export async function fetchMyBkAcademicTranscript(
   semesters: RawMyBkSemester[];
   courses: RawMyBkCourse[];
   otherCourses: RawMyBkOtherCourse[];
+  /** Học kỳ mà API điểm thành phần lỗi: không được dùng để ghi đè điểm thành phần đã lưu */
+  failedDetailSemesters: Set<string>;
 }> {
   const cleanToken = jwtToken.replace(/^Bearer\s+/i, "").trim();
   const sinhVienId = await resolveNumericSinhVienId(cleanToken, studentId);
@@ -787,6 +791,10 @@ export async function fetchMyBkAcademicTranscript(
   ) {
     throw new Error("TOKEN_EXPIRED_EMPTY_DATA");
   }
+  // API điểm môn lỗi / trả rỗng bất thường: dừng, không để bảng điểm đã lưu bị thay bằng dữ liệu thiếu
+  if (String(subjJson.code) !== "200" || !Array.isArray(subjJson.data)) {
+    throw new Error("SUBJECT_GRADE_API_REJECTED:EMPTY_DATA");
+  }
 
   const rawV1Semesters: V1SemesterGradeItem[] = semJson.data;
   const rawV1Subjects: V1SubjectGradeItem[] = Array.isArray(subjJson.data)
@@ -856,8 +864,14 @@ export async function fetchMyBkAcademicTranscript(
   const allDetailRecords: V1SubjectGradeDetailItem[] = [];
 
   // Try fetching all details or per-semester in parallel
+  // null = lỗi khi lấy (khác với [] = học kỳ không có điểm thành phần)
+  const failedDetailSemesters = new Set<string>();
   const detailResults = await Promise.all(
     Array.from(detailSemesterCodes).map(async (semCode) => {
+      const fail = () => {
+        failedDetailSemesters.add(normalizeSemesterCode(semCode));
+        return [] as V1SubjectGradeDetailItem[];
+      };
       try {
         const dRes = await fetch(
           `${MYBK_V1_SUBJECT_GRADE_DETAIL_API}?studentId=${sinhVienId}&semesterYear=${semCode}&null`,
@@ -867,13 +881,12 @@ export async function fetchMyBkAcademicTranscript(
             cache: "no-store",
           }
         );
-        if (!dRes.ok) return [];
+        if (!dRes.ok) return fail();
         const dJson = await dRes.json();
-        return Array.isArray(dJson?.data)
-          ? (dJson.data as V1SubjectGradeDetailItem[])
-          : [];
+        if (!Array.isArray(dJson?.data)) return fail();
+        return dJson.data as V1SubjectGradeDetailItem[];
       } catch {
-        return [];
+        return fail();
       }
     })
   );
@@ -1034,7 +1047,7 @@ export async function fetchMyBkAcademicTranscript(
     ? otherJson.data
     : [];
 
-  return { studentInfo, semesters, courses, otherCourses };
+  return { studentInfo, semesters, courses, otherCourses, failedDetailSemesters };
 }
 
 /** Bản sao bảng điểm đầy đủ (có cả trường chưa lưu thành cột) theo từng MSSV */
@@ -1090,8 +1103,15 @@ export async function saveAndSyncMyBkTranscript(options: {
 }): Promise<MyBkTranscriptPayload> {
   const { userId, studentId, jwtToken, ssoUsername, rawPassword, storePassword, tokenRefreshed } =
     options;
-  const { studentInfo, semesters, courses, otherCourses } =
+  const { studentInfo, semesters, courses, otherCourses, failedDetailSemesters } =
     await fetchMyBkAcademicTranscript(jwtToken, studentId);
+
+  // Đã có bảng điểm trong CSDL mà myBK trả về không có môn nào: coi là myBK lỗi,
+  // giữ nguyên dữ liệu đã lưu (không cập nhật gì, kể cả mốc đồng bộ).
+  const existingCourseCount = await prisma.academicCourseGrade.count({ where: { studentId } });
+  if (existingCourseCount > 0 && courses.length === 0) {
+    throw new Error("SUBJECT_GRADE_API_REJECTED:EMPTY_DATA");
+  }
 
   const existingCache = await readLocalCache(studentId);
   const nowIso = new Date().toISOString();
@@ -1108,306 +1128,278 @@ export async function saveAndSyncMyBkTranscript(options: {
     ssoUsername || existingCache?.ssoUsername || null;
 
   const detectedChanges: SyncChangeNotification[] = [];
+  // Thông báo điểm (G1–G4) cho hộp thông báo; tạo sau khi lưu xong
+  const gradeNotices: NotifyInput[] = [];
 
-  try {
-    // storePassword: true = lưu mật khẩu vừa nhập; false = xóa mật khẩu đã lưu; undefined = giữ nguyên
-    const passwordFields =
-      storePassword === true && rawPassword
-        ? { storePassword: true, encryptedPassword: encryptCredential(rawPassword) }
-        : storePassword === false
-        ? { storePassword: false, encryptedPassword: null }
-        : {};
-    // Vừa đăng nhập thành công bằng tay: xóa trạng thái lỗi đăng nhập cũ
-    const authReset = rawPassword
-      ? { authState: "OK", authFailCount: 0, lastError: null, nextAttemptAt: null }
+  // Lỗi ghi CSDL được ném ra ngoài: API trả dữ liệu đã lưu kèm cảnh báo thay vì dữ liệu myBK chưa lưu
+  // storePassword: true = lưu mật khẩu vừa nhập; false = xóa mật khẩu đã lưu; undefined = giữ nguyên
+  const passwordFields =
+    storePassword === true && rawPassword
+      ? { storePassword: true, encryptedPassword: encryptCredential(rawPassword) }
+      : storePassword === false
+      ? { storePassword: false, encryptedPassword: null }
       : {};
+  // Vừa đăng nhập thành công bằng tay: xóa trạng thái lỗi đăng nhập cũ
+  const authReset = rawPassword
+    ? { authState: "OK", authFailCount: 0, lastError: null, nextAttemptAt: null }
+    : {};
 
-    // 1. Upsert MyBkAccount
-    const upsertedAccount = await prisma.myBkAccount.upsert({
-      where: { studentId },
-      update: {
-        userId,
-        sinhVienId,
-        ...(ssoUsername ? { ssoUsername } : {}),
-        ...passwordFields,
-        ...authReset,
-        jwtToken,
-        tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
-        studentInfoJson: resolvedStudentInfo
-          ? JSON.stringify(resolvedStudentInfo)
-          : undefined,
-        lastSyncedAt: new Date(nowIso),
-      },
-      create: {
-        userId,
-        studentId,
-        sinhVienId,
-        ssoUsername: resolvedSsoUsername,
-        ...passwordFields,
-        jwtToken,
-        tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
-        studentInfoJson: resolvedStudentInfo
-          ? JSON.stringify(resolvedStudentInfo)
-          : null,
-        lastSyncedAt: new Date(nowIso),
-      },
-    });
+  // 1. Upsert MyBkAccount
+  await prisma.myBkAccount.upsert({
+    where: { studentId },
+    update: {
+      userId,
+      sinhVienId,
+      ...(ssoUsername ? { ssoUsername } : {}),
+      ...passwordFields,
+      ...authReset,
+      jwtToken,
+      tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
+      studentInfoJson: resolvedStudentInfo
+        ? JSON.stringify(resolvedStudentInfo)
+        : undefined,
+      lastSyncedAt: new Date(nowIso),
+    },
+    create: {
+      userId,
+      studentId,
+      sinhVienId,
+      ssoUsername: resolvedSsoUsername,
+      ...passwordFields,
+      jwtToken,
+      tokenExpiresAt: decoded.exp ? BigInt(decoded.exp) : null,
+      studentInfoJson: resolvedStudentInfo
+        ? JSON.stringify(resolvedStudentInfo)
+        : null,
+      lastSyncedAt: new Date(nowIso),
+    },
+  });
 
-    // 2. Read existing courses from PostgreSQL to run Diff Engine before Upserting
-    const existingDbCourses = await prisma.academicCourseGrade.findMany({
-      where: { studentId },
-    });
-    const isInitialImport = existingDbCourses.length === 0;
-    const existingCourseMap = new Map(
-      existingDbCourses.map((c) => [
-        `${c.maHocKy}_${c.maMonHoc}_${c.monHocId}`,
-        c,
-      ])
-    );
+  // 2. Read existing courses from PostgreSQL to run Diff Engine before Upserting
+  const existingDbCourses = await prisma.academicCourseGrade.findMany({
+    where: { studentId },
+  });
+  const isInitialImport = existingDbCourses.length === 0;
+  const existingCourseMap = new Map(
+    existingDbCourses.map((c) => [
+      `${c.maHocKy}_${c.maMonHoc}_${c.monHocId}`,
+      c,
+    ])
+  );
 
-    // 3. Upsert each AcademicSemester
-    await Promise.all(
-      semesters.map((s, idx) =>
-        prisma.academicSemester.upsert({
-          where: {
-            studentId_maNamHocHocKy: {
-              studentId,
-              maNamHocHocKy: String(s.maNamHocHocKy),
-            },
-          },
-          update: {
-            namHocHocKyId: Number(s.namHocHocKyId),
-            namHocHocKyTen: String(s.namHocHocKyTen),
-            soTCTLHocKy: Number(s.soTCTLHocKy || 0),
-            diemTBTLHocKy: String(s.diemTBTLHocKy ?? "0.0"),
-            diemTBHocKyHe10: s.diemTBHocKyHe10 ?? null,
-            diemChuHocKy: s.diemChuHocKy ?? null,
-            soTCTLChung: String(s.soTCTLChung ?? "0"),
-            diemTBTLChung: String(s.diemTBTLChung ?? "0.0"),
-            diemTBTLChungHe10: s.diemTBTLChungHe10 ?? null,
-            capNhatCuoi: s.capNhatCuoi ? String(s.capNhatCuoi) : null,
-            sortOrder: idx,
-          },
-          create: {
+  // 3. Upsert each AcademicSemester (học kỳ giống hệt CSDL: bỏ qua)
+  const existingSemesters = new Map(
+    (await prisma.academicSemester.findMany({ where: { studentId } })).map((r) => [
+      r.maNamHocHocKy,
+      r,
+    ])
+  );
+  await Promise.all(
+    semesters.map((s, idx) => {
+      // Trường myBK trả null: giữ giá trị đã lưu (undefined = Prisma bỏ qua trường)
+      const semData = {
+        namHocHocKyId: Number(s.namHocHocKyId),
+        namHocHocKyTen: String(s.namHocHocKyTen),
+        soTCTLHocKy: Number(s.soTCTLHocKy || 0),
+        diemTBTLHocKy: String(s.diemTBTLHocKy ?? "0.0"),
+        diemTBHocKyHe10: s.diemTBHocKyHe10 ?? undefined,
+        diemChuHocKy: s.diemChuHocKy ?? undefined,
+        soTCTLChung: String(s.soTCTLChung ?? "0"),
+        diemTBTLChung: String(s.diemTBTLChung ?? "0.0"),
+        diemTBTLChungHe10: s.diemTBTLChungHe10 ?? undefined,
+        capNhatCuoi: s.capNhatCuoi ? String(s.capNhatCuoi) : undefined,
+        sortOrder: idx,
+      };
+      if (isUnchanged(existingSemesters.get(String(s.maNamHocHocKy)), semData)) return null;
+      return prisma.academicSemester.upsert({
+        where: {
+          studentId_maNamHocHocKy: {
             studentId,
-            namHocHocKyId: Number(s.namHocHocKyId),
             maNamHocHocKy: String(s.maNamHocHocKy),
-            namHocHocKyTen: String(s.namHocHocKyTen),
-            soTCTLHocKy: Number(s.soTCTLHocKy || 0),
-            diemTBTLHocKy: String(s.diemTBTLHocKy ?? "0.0"),
-            diemTBHocKyHe10: s.diemTBHocKyHe10 ?? null,
-            diemChuHocKy: s.diemChuHocKy ?? null,
-            soTCTLChung: String(s.soTCTLChung ?? "0"),
-            diemTBTLChung: String(s.diemTBTLChung ?? "0.0"),
-            diemTBTLChungHe10: s.diemTBTLChungHe10 ?? null,
-            capNhatCuoi: s.capNhatCuoi ? String(s.capNhatCuoi) : null,
-            sortOrder: idx,
           },
-        })
-      )
-    );
+        },
+        update: semData,
+        create: {
+          studentId,
+          maNamHocHocKy: String(s.maNamHocHocKy),
+          ...semData,
+        },
+      });
+    })
+  );
 
-    // 4. Diff & Upsert each AcademicCourseGrade
-    await Promise.all(
-      courses.map(async (c) => {
-        const compKey = `${c.maHocKy}_${c.maMonHoc}_${c.monHocId}`;
-        const oldCourse = existingCourseMap.get(compKey);
-        const newCompJson =
-          c.componentScores && c.componentScores.length > 0
-            ? JSON.stringify(c.componentScores)
+  // 4. Diff & Upsert each AcademicCourseGrade
+  await Promise.all(
+    courses.map(async (c) => {
+      const compKey = `${c.maHocKy}_${c.maMonHoc}_${c.monHocId}`;
+      const oldCourse = existingCourseMap.get(compKey);
+      // API điểm thành phần của học kỳ này lỗi: giữ điểm thành phần / nhóm lớp đã lưu
+      const detailFailed = failedDetailSemesters.has(String(c.maHocKy));
+      if (detailFailed && oldCourse) {
+        c.nhomTo = c.nhomTo || oldCourse.nhomTo;
+        c.nhomThucHanh = c.nhomThucHanh || oldCourse.nhomThucHanh;
+      }
+      const newCompJson =
+        c.componentScores && c.componentScores.length > 0
+          ? JSON.stringify(c.componentScores)
+          : detailFailed
+            ? (oldCourse?.componentScoresJson ?? null)
             : null;
 
-        let isNewUpdate = oldCourse?.isNewUpdate || false;
+      let isNewUpdate = oldCourse?.isNewUpdate || false;
 
-        if (!isInitialImport) {
-          if (!oldCourse) {
+      if (!isInitialImport) {
+        gradeNotices.push(
+          ...gradeEvents(
+            oldCourse
+              ? {
+                  maHocKy: oldCourse.maHocKy,
+                  maMonHoc: oldCourse.maMonHoc,
+                  tenMonHoc: oldCourse.tenMonHoc,
+                  diemSo: oldCourse.diemSo,
+                  diemChu: oldCourse.diemChu,
+                  componentScoresJson: oldCourse.componentScoresJson ?? null,
+                }
+              : null,
+            {
+              maHocKy: String(c.maHocKy),
+              maMonHoc: c.maMonHoc,
+              tenMonHoc: c.tenMonHoc,
+              diemSo: c.diemSo,
+              diemChu: c.diemChu,
+              componentScoresJson: newCompJson,
+            },
+          ),
+        );
+        if (!oldCourse) {
+          isNewUpdate = true;
+          detectedChanges.push({
+            semesterCode: c.maHocKy,
+            courseCode: c.maMonHoc,
+            title: `Môn mới [${c.maMonHoc}] ${c.tenMonHoc}`,
+            message: `Đã thêm vào bảng điểm HK ${c.maHocKy}${
+              c.diemChu ? ` • Điểm: ${c.diemSo ?? ""} (${c.diemChu})` : ""
+            }`,
+            createdAt: nowIso,
+          });
+        } else {
+          const scoreChanged =
+            oldCourse.diemSo !== c.diemSo || oldCourse.diemChu !== c.diemChu;
+          const compChanged =
+            (oldCourse.componentScoresJson || null) !== newCompJson;
+
+          if (scoreChanged || compChanged) {
             isNewUpdate = true;
             detectedChanges.push({
               semesterCode: c.maHocKy,
               courseCode: c.maMonHoc,
-              title: `Môn mới [${c.maMonHoc}] ${c.tenMonHoc}`,
-              message: `Đã thêm vào bảng điểm HK ${c.maHocKy}${
-                c.diemChu ? ` • Điểm: ${c.diemSo ?? ""} (${c.diemChu})` : ""
-              }`,
+              title: `Cập nhật điểm [${c.maMonHoc}] ${c.tenMonHoc}`,
+              message: scoreChanged
+                ? `Điểm tổng kết mới: ${c.diemSo ?? "--"} (${
+                    c.diemChu ?? "--"
+                  })`
+                : `Đã cập nhật điểm thành phần mới trong HK ${c.maHocKy}`,
               createdAt: nowIso,
             });
-          } else {
-            const scoreChanged =
-              oldCourse.diemSo !== c.diemSo || oldCourse.diemChu !== c.diemChu;
-            const compChanged =
-              (oldCourse.componentScoresJson || null) !== newCompJson;
-
-            if (scoreChanged || compChanged) {
-              isNewUpdate = true;
-              detectedChanges.push({
-                semesterCode: c.maHocKy,
-                courseCode: c.maMonHoc,
-                title: `Cập nhật điểm [${c.maMonHoc}] ${c.tenMonHoc}`,
-                message: scoreChanged
-                  ? `Điểm tổng kết mới: ${c.diemSo ?? "--"} (${
-                      c.diemChu ?? "--"
-                    })`
-                  : `Đã cập nhật điểm thành phần mới trong HK ${c.maHocKy}`,
-                createdAt: nowIso,
-              });
-            }
           }
         }
+      }
 
-        c.isNewUpdate = isNewUpdate;
+      c.isNewUpdate = isNewUpdate;
 
-        await prisma.academicCourseGrade.upsert({
-          where: {
-            studentId_maHocKy_maMonHoc_monHocId: {
-              studentId,
-              maHocKy: String(c.maHocKy),
-              maMonHoc: String(c.maMonHoc),
-              monHocId: Number(c.monHocId),
-            },
-          },
-          update: {
-            namHocHocKyId: Number(c.namHocHocKyId),
-            tenMonHoc: String(c.tenMonHoc),
-            tenMonHocEn: c.tenMonHocEn ?? null,
-            soTinChi: Number(c.soTinChi || 0),
-            soTinChiHocPhan: c.soTinChiHocPhan ?? null,
-            diemChu: c.diemChu ? String(c.diemChu) : null,
-            diemSo:
-              c.diemSo !== null && c.diemSo !== undefined
-                ? Number(c.diemSo)
-                : null,
-            diemDat: c.diemDat !== null ? String(c.diemDat) : null,
-            tinhTrangDiem: c.tinhTrangDiem ? String(c.tinhTrangDiem) : null,
-            diemKhongIn: c.diemKhongIn ? String(c.diemKhongIn) : null,
-            nhomTo: c.nhomTo ? String(c.nhomTo) : null,
-            nhomThucHanh: c.nhomThucHanh ?? null,
-            ghiChu: c.ghiChu ? String(c.ghiChu) : null,
-            ngayCongBoDiem: c.ngayCongBoDiem ?? null,
-            componentScoresJson: newCompJson,
-            isNewUpdate,
-          },
-          create: {
+      const courseData = {
+        namHocHocKyId: Number(c.namHocHocKyId),
+        tenMonHoc: String(c.tenMonHoc),
+        tenMonHocEn: c.tenMonHocEn ?? null,
+        soTinChi: Number(c.soTinChi || 0),
+        soTinChiHocPhan: c.soTinChiHocPhan ?? null,
+        diemChu: c.diemChu ? String(c.diemChu) : null,
+        diemSo:
+          c.diemSo !== null && c.diemSo !== undefined
+            ? Number(c.diemSo)
+            : null,
+        diemDat: c.diemDat !== null ? String(c.diemDat) : null,
+        tinhTrangDiem: c.tinhTrangDiem ? String(c.tinhTrangDiem) : null,
+        diemKhongIn: c.diemKhongIn ? String(c.diemKhongIn) : null,
+        nhomTo: c.nhomTo ? String(c.nhomTo) : null,
+        nhomThucHanh: c.nhomThucHanh ?? null,
+        ghiChu: c.ghiChu ? String(c.ghiChu) : null,
+        ngayCongBoDiem: c.ngayCongBoDiem ?? null,
+        componentScoresJson: newCompJson,
+        isNewUpdate,
+      };
+      // Môn giống hệt CSDL: bỏ qua
+      if (isUnchanged(oldCourse, courseData)) return;
+
+      await prisma.academicCourseGrade.upsert({
+        where: {
+          studentId_maHocKy_maMonHoc_monHocId: {
             studentId,
-            namHocHocKyId: Number(c.namHocHocKyId),
             maHocKy: String(c.maHocKy),
-            monHocId: Number(c.monHocId),
             maMonHoc: String(c.maMonHoc),
-            tenMonHoc: String(c.tenMonHoc),
-            tenMonHocEn: c.tenMonHocEn ?? null,
-            soTinChi: Number(c.soTinChi || 0),
-            soTinChiHocPhan: c.soTinChiHocPhan ?? null,
-            diemChu: c.diemChu ? String(c.diemChu) : null,
-            diemSo:
-              c.diemSo !== null && c.diemSo !== undefined
-                ? Number(c.diemSo)
-                : null,
-            diemDat: c.diemDat !== null ? String(c.diemDat) : null,
-            tinhTrangDiem: c.tinhTrangDiem ? String(c.tinhTrangDiem) : null,
-            diemKhongIn: c.diemKhongIn ? String(c.diemKhongIn) : null,
-            nhomTo: c.nhomTo ? String(c.nhomTo) : null,
-            nhomThucHanh: c.nhomThucHanh ?? null,
-            ghiChu: c.ghiChu ? String(c.ghiChu) : null,
-            ngayCongBoDiem: c.ngayCongBoDiem ?? null,
-            componentScoresJson: newCompJson,
-            isNewUpdate,
+            monHocId: Number(c.monHocId),
           },
-        });
-      })
-    );
+        },
+        update: courseData,
+        create: {
+          studentId,
+          maHocKy: String(c.maHocKy),
+          monHocId: Number(c.monHocId),
+          maMonHoc: String(c.maMonHoc),
+          ...courseData,
+        },
+      });
+    })
+  );
 
-    // 5. Upsert each AcademicOtherGrade
-    if (otherCourses.length > 0) {
-      await Promise.all(
-        otherCourses.map((o) =>
-          prisma.academicOtherGrade.upsert({
-            where: {
-              studentId_maHocKy_maMonHoc: {
-                studentId,
-                maHocKy: String(o.maHocKy || ""),
-                maMonHoc: String(o.maMonHoc || ""),
-              },
-            },
-            update: {
-              tenMonHoc: String(o.tenMonHoc || ""),
-              diemSo: o.diemSo !== null ? String(o.diemSo) : null,
-              diemDat: o.diemdat !== null ? String(o.diemdat) : null,
-              ghiChu: o.ghiChu ? String(o.ghiChu) : null,
-              capNhatCuoi: o.capNhatCuoi ? String(o.capNhatCuoi) : null,
-            },
-            create: {
+  // 5. Upsert each AcademicOtherGrade
+  if (otherCourses.length > 0) {
+    await Promise.all(
+      otherCourses.map((o) =>
+        prisma.academicOtherGrade.upsert({
+          where: {
+            studentId_maHocKy_maMonHoc: {
               studentId,
               maHocKy: String(o.maHocKy || ""),
               maMonHoc: String(o.maMonHoc || ""),
-              tenMonHoc: String(o.tenMonHoc || ""),
-              diemSo: o.diemSo !== null ? String(o.diemSo) : null,
-              diemDat: o.diemdat !== null ? String(o.diemdat) : null,
-              ghiChu: o.ghiChu ? String(o.ghiChu) : null,
-              capNhatCuoi: o.capNhatCuoi ? String(o.capNhatCuoi) : null,
             },
-          })
-        )
-      );
-    }
-
-    // 6. Save detected changes
-    if (detectedChanges.length > 0) {
-      await prisma.academicSyncNotification.createMany({
-        data: detectedChanges.map((ch) => ({
-          studentId,
-          category: "GRADE",
-          semesterCode: ch.semesterCode,
-          courseCode: ch.courseCode,
-          title: ch.title,
-          message: ch.message,
-        })),
-      });
-    }
-
-    const payload: MyBkTranscriptPayload = {
-      connected: true,
-      studentId,
-      ssoUsername: upsertedAccount.ssoUsername,
-      hasAutoSso: Boolean(
-        upsertedAccount.storePassword &&
-          upsertedAccount.ssoUsername &&
-          upsertedAccount.encryptedPassword
-      ),
-      isStale: false,
-      tokenRefreshed: Boolean(tokenRefreshed),
-      lastSyncedAt: nowIso,
-      studentInfo: resolvedStudentInfo,
-      semesters,
-      courses,
-      otherCourses:
-        otherCourses.length > 0
-          ? otherCourses
-          : existingCache?.otherCourses || [],
-      recentChanges: detectedChanges,
-    };
-
-    await writeLocalCache(payload);
-    return payload;
-  } catch {
-    const payload: MyBkTranscriptPayload = {
-      connected: true,
-      studentId,
-      ssoUsername: resolvedSsoUsername,
-      hasAutoSso: false,
-      isStale: false,
-      tokenRefreshed: Boolean(tokenRefreshed),
-      lastSyncedAt: nowIso,
-      studentInfo: resolvedStudentInfo,
-      semesters,
-      courses,
-      otherCourses:
-        otherCourses.length > 0
-          ? otherCourses
-          : existingCache?.otherCourses || [],
-      recentChanges: detectedChanges,
-    };
-    await writeLocalCache(payload);
-    return payload;
+          },
+          update: {
+            tenMonHoc: String(o.tenMonHoc || ""),
+            diemSo: o.diemSo !== null ? String(o.diemSo) : null,
+            diemDat: o.diemdat !== null ? String(o.diemdat) : null,
+            ghiChu: o.ghiChu ? String(o.ghiChu) : null,
+            capNhatCuoi: o.capNhatCuoi ? String(o.capNhatCuoi) : null,
+          },
+          create: {
+            studentId,
+            maHocKy: String(o.maHocKy || ""),
+            maMonHoc: String(o.maMonHoc || ""),
+            tenMonHoc: String(o.tenMonHoc || ""),
+            diemSo: o.diemSo !== null ? String(o.diemSo) : null,
+            diemDat: o.diemdat !== null ? String(o.diemdat) : null,
+            ghiChu: o.ghiChu ? String(o.ghiChu) : null,
+            capNhatCuoi: o.capNhatCuoi ? String(o.capNhatCuoi) : null,
+          },
+        })
+      )
+    );
   }
+
+  // 6. Thông báo điểm mới / đổi điểm (hộp thông báo; không chặn đồng bộ khi lỗi)
+  if (gradeNotices.length > 0) await notifyMany(userId, gradeNotices);
+
+  // Màn hình luôn đọc từ CSDL (không trả thẳng dữ liệu vừa lấy từ myBK)
+  const stored = await getStoredMyBkTranscript(userId);
+  const payload: MyBkTranscriptPayload = {
+    ...stored,
+    isStale: false,
+    tokenRefreshed: Boolean(tokenRefreshed),
+    recentChanges: detectedChanges,
+  };
+  // Bản sao dự phòng khớp với CSDL
+  await writeLocalCache({ ...payload, recentChanges: [] });
+  return payload;
 }
 
 /**
