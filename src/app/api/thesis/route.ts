@@ -9,7 +9,8 @@ import { findHcmutAccount, syncThesis } from "@/lib/thesis/sync";
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/thesis                  đọc dữ liệu đã lưu
+ * GET /api/thesis                  danh sách đồ án đã lưu (trang lưới)
+ * GET /api/thesis?project=<id>     chi tiết một đồ án
  * GET /api/thesis?revalidate=1     đồng bộ từ trường nếu dữ liệu đã cũ (tối thiểu 15 phút)
  * GET /api/thesis?force=1          đồng bộ ngay (chặn bấm liên tục, tối thiểu 20 giây)
  *
@@ -33,6 +34,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(await getThesisOverview(userId, projectId));
   } catch (error) {
     const fallback = await getThesisOverview(userId, projectId).catch(() => null);
-    return thesisErrorResponse(error, fallback?.project ? fallback : null);
+    // Lỗi đồng bộ nhưng vẫn có dữ liệu đã lưu: trả kèm để giao diện hiện bản cũ
+    const hasData = fallback && (projectId ? fallback.project : fallback.projects.length > 0);
+    return thesisErrorResponse(error, hasData ? fallback : null);
   }
 }

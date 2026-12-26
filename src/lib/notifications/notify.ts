@@ -22,6 +22,8 @@ export interface NotifyInput {
   data?: Record<string, unknown>;
   /** Khóa chống trùng (không gồm userId); trùng thì không tạo lại */
   dedupeKey: string;
+  /** Chỉ hiện trong app, không gửi Telegram (vd bot đã tự trả lời rồi) */
+  inAppOnly?: boolean;
 }
 
 /** Tùy chọn thực tế của một loại (dòng đã lưu, hoặc mặc định của loại) */
@@ -39,13 +41,20 @@ export async function resolvePreference(userId: string, type: NotificationType):
 /**
  * Tạo một thông báo. Không bao giờ ném lỗi ra nơi gọi (đồng bộ không được hỏng vì thông báo).
  * Trả về id, hoặc null khi bị trùng / người dùng tắt mọi kênh / lỗi.
- * Kênh Telegram được xếp hàng ở N4 (khi đã có liên kết Telegram).
+ * Có liên kết Telegram thì xếp vào hàng đợi gửi (NotificationDelivery), bộ gửi nền xử lý sau.
+ * Chỉ chọn Telegram mà chưa liên kết: loại vốn có trong hộp thông báo thì vẫn hiện trong app để không mất tin.
  */
 export async function notify(userId: string, input: NotifyInput): Promise<string | null> {
   try {
     const def = NOTIFICATION_TYPES[input.type];
     const pref = await resolvePreference(userId, input.type);
     if (!pref.inApp && !pref.telegram) return null;
+    const viaTelegram =
+      pref.telegram &&
+      !input.inAppOnly &&
+      (await prisma.telegramLink.count({ where: { userId, status: "ACTIVE" } })) > 0;
+    const inApp = pref.inApp || (!viaTelegram && def.inApp);
+    if (!inApp && !viaTelegram) return null;
     const dedupeKey = `${input.type}:${input.dedupeKey}`.slice(0, 300);
     // createMany + skipDuplicates: bỏ qua bản trùng mà không sinh lỗi (đồng bộ lặp lại là bình thường)
     const res = await prisma.notification.createMany({
@@ -59,13 +68,15 @@ export async function notify(userId: string, input: NotifyInput): Promise<string
         body: input.body.slice(0, 2000),
         link: input.link ?? null,
         dataJson: (input.data ?? undefined) as Prisma.InputJsonValue | undefined,
-        inApp: pref.inApp,
+        inApp,
         dedupeKey,
       },
     });
     if (res.count === 0) return null;
     const row = await prisma.notification.findUnique({ where: { userId_dedupeKey: { userId, dedupeKey } }, select: { id: true } });
-    return row?.id ?? null;
+    if (!row) return null;
+    if (viaTelegram) await prisma.notificationDelivery.create({ data: { notificationId: row.id, channel: "TELEGRAM" } });
+    return row.id;
   } catch (e) {
     console.error("[notify] không tạo được thông báo", input.type, e instanceof Error ? e.message : e);
     return null;
@@ -179,6 +190,28 @@ export async function getPreferences(userId: string): Promise<{ preferences: Pre
   };
 }
 
+/** Bật / tắt một loại trên Telegram (nút trong tin); giữ nguyên lựa chọn trong app và số phút nhắc */
+export async function setTelegramEnabled(userId: string, type: NotificationType, on: boolean): Promise<void> {
+  const { inApp, leadMinutes } = await resolvePreference(userId, type);
+  await prisma.notificationPreference.upsert({
+    where: { userId_type: { userId, type } },
+    create: { userId, type, inApp, telegram: on, leadMinutes },
+    update: { telegram: on },
+  });
+  if (!on) await dropPending(userId, type);
+}
+
+/** Vừa tắt một loại trên Telegram: tin cùng loại đang chờ gửi (giờ yên lặng, thử lại) cũng không gửi nữa */
+async function dropPending(userId: string, type: NotificationType): Promise<void> {
+  const waiting = { channel: "TELEGRAM", status: "PENDING", notification: { userId, type } };
+  await prisma.$transaction([
+    ...(NOTIFICATION_TYPES[type].inApp
+      ? [prisma.notification.updateMany({ where: { userId, type, deliveries: { some: { channel: "TELEGRAM", status: "PENDING" } } }, data: { inApp: true } })]
+      : []),
+    prisma.notificationDelivery.updateMany({ where: waiting, data: { status: "SKIPPED", lastError: "MUTED" } }),
+  ]);
+}
+
 export class NotificationInputError extends Error {
   status = 400;
 }
@@ -196,13 +229,15 @@ export async function savePreferences(userId: string, body: unknown): Promise<vo
       const x = p as Record<string, unknown>;
       if (!isNotificationType(x.type)) continue;
       const def = NOTIFICATION_TYPES[x.type];
+      // Trường không gửi lên thì giữ nguyên (vd vừa đổi bằng nút trong bot)
+      const current = await resolvePreference(userId, x.type);
       const lead =
         "leadMinutes" in def && x.leadMinutes !== undefined && x.leadMinutes !== null
           ? Math.round(Math.min(24 * 60, Math.max(5, Number(x.leadMinutes) || def.leadMinutes)))
-          : null;
+          : current.leadMinutes;
       const data = {
-        inApp: typeof x.inApp === "boolean" ? x.inApp : def.inApp,
-        telegram: typeof x.telegram === "boolean" ? x.telegram : def.telegram,
+        inApp: typeof x.inApp === "boolean" ? x.inApp : current.inApp,
+        telegram: typeof x.telegram === "boolean" ? x.telegram : current.telegram,
         leadMinutes: lead,
       };
       await prisma.notificationPreference.upsert({
@@ -210,6 +245,7 @@ export async function savePreferences(userId: string, body: unknown): Promise<vo
         create: { userId, type: x.type, ...data },
         update: data,
       });
+      if (current.telegram && !data.telegram) await dropPending(userId, x.type);
     }
   }
 
@@ -227,5 +263,12 @@ export async function savePreferences(userId: string, body: unknown): Promise<vo
       create: { userId, ...DEFAULT_SETTINGS, ...data },
       update: data,
     });
+    if (data.quietStart !== undefined || data.quietEnd !== undefined) {
+      // Tin đang hoãn theo giờ yên lặng cũ: để bộ gửi xét lại ngay. Tin chờ thử lại vì lỗi (có lastError) giữ nguyên
+      await prisma.notificationDelivery.updateMany({
+        where: { channel: "TELEGRAM", status: "PENDING", lastError: null, nextAttemptAt: { gt: new Date() }, notification: { userId } },
+        data: { nextAttemptAt: new Date() },
+      });
+    }
   }
 }

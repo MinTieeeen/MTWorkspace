@@ -200,6 +200,52 @@ export function buildMeetingIcs(
   return lines.join("\r\n");
 }
 
+/** Buổi bảo vệ đồ án (mặc định kéo dài 4 giờ, nhắc trước 1 ngày và 1 giờ) */
+export function buildDefenseIcs(opts: {
+  id: string;
+  startAt: string;
+  committeeName: string | null;
+  location: string;
+  projectTitle: string;
+  people: string[];
+}): string {
+  const end = new Date(Date.parse(opts.startAt) + 4 * 3600_000).toISOString();
+  const desc = [
+    `Đồ án: ${opts.projectTitle}`,
+    opts.committeeName ? `Hội đồng: ${opts.committeeName}` : "",
+    opts.people.length ? `Thành viên: ${opts.people.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const alarm = (trigger: string, text: string) => [
+    "BEGIN:VALARM",
+    `TRIGGER:${trigger}`,
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${icsEscape(text)}`,
+    "END:VALARM",
+  ];
+  return [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//MTWorkspace//Thesis Defense//VI",
+    "CALSCALE:GREGORIAN",
+    "METHOD:PUBLISH",
+    "X-WR-TIMEZONE:Asia/Ho_Chi_Minh",
+    "BEGIN:VEVENT",
+    `UID:mtworkspace-defense-${opts.id}@mtworkspace`,
+    `DTSTAMP:${nowStamp()}`,
+    `DTSTART;TZID=Asia/Ho_Chi_Minh:${vnIcsStamp(opts.startAt)}`,
+    `DTEND;TZID=Asia/Ho_Chi_Minh:${vnIcsStamp(end)}`,
+    `SUMMARY:${icsEscape("Bảo vệ đồ án")}`,
+    `LOCATION:${icsEscape(opts.location)}`,
+    `DESCRIPTION:${icsEscape(desc)}`,
+    ...alarm("-P1D", "Ngày mai bảo vệ đồ án"),
+    ...alarm("-PT60M", "1 giờ nữa bảo vệ đồ án"),
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+}
+
 /** Tải nội dung .ics về máy (chỉ chạy ở client) */
 export function downloadIcs(content: string, filename: string): void {
   const blob = new Blob([content], { type: "text/calendar;charset=utf-8" });

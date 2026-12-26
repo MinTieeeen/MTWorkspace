@@ -28,7 +28,7 @@ export function NotificationContent({ n, compact = false }: { n: NotificationVie
           </span>
           {!n.read && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary" aria-label="Chưa đọc" />}
         </span>
-        <span className={cn("mt-0.5 block text-xs text-muted-foreground", compact && "line-clamp-2")}>{n.body}</span>
+        <span className={cn("mt-0.5 block whitespace-pre-line text-xs text-muted-foreground", compact && "line-clamp-2")}>{n.body}</span>
         <span className="mt-1 block text-xs text-muted-foreground/80">{timeAgo(n.createdAt)}</span>
       </span>
     </span>

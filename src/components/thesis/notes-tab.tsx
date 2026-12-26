@@ -243,7 +243,7 @@ function NoteModal({
 
 export function NotesTab({ project, nowMs }: { project: ProjectView; nowMs: number }) {
   const res = useMybkResource<NotesPayload & { connected?: never }>({
-    url: "/api/thesis/notes",
+    url: `/api/thesis/notes?projectId=${encodeURIComponent(project.id)}`,
     revalidate: false,
     refetchEvent: THESIS_EVENT,
   });

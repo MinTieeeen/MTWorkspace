@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   const revalidate = request.nextUrl.searchParams.get("revalidate") === "1";
   const force = request.nextUrl.searchParams.get("force") === "1";
 
-  if (revalidate) {
+  if (revalidate || force) {
     try {
       const fresh = await backgroundRevalidateMyBkTranscript(auth.userId, force);
       return NextResponse.json(fresh);

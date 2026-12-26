@@ -181,7 +181,7 @@ function LinkModal({
 
 export function LinksTab({ project }: { project: ProjectView }) {
   const res = useMybkResource<LinksPayload & { connected?: never }>({
-    url: "/api/thesis/links",
+    url: `/api/thesis/links?projectId=${encodeURIComponent(project.id)}`,
     revalidate: false,
     refetchEvent: THESIS_EVENT,
   });

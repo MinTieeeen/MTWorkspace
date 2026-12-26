@@ -131,7 +131,7 @@ function GroupHeader({ title, count, open, onToggle }: { title: string; count: n
 
 export function MeetingsTab({ project, nowMs }: { project: ProjectView; nowMs: number }) {
   const res = useMybkResource<MeetingsPayload & { connected?: never }>({
-    url: "/api/thesis/meetings",
+    url: `/api/thesis/meetings?projectId=${encodeURIComponent(project.id)}`,
     revalidate: false,
     refetchEvent: MEETINGS_EVENT,
   });

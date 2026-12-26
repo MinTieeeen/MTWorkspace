@@ -20,7 +20,7 @@ export function ConnectionPrompt({
   onAction,
   className,
 }: {
-  provider: ProviderId;
+  provider: Exclude<ProviderId, "TELEGRAM">;
   state: GateState;
   /** Thứ trang cần, vd "lịch thi" */
   what: string;

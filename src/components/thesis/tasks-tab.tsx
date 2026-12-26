@@ -342,7 +342,7 @@ function TaskModal({
 
 export function TasksTab({ project, nowMs }: { project: ProjectView; nowMs: number }) {
   const res = useMybkResource<TasksPayload & { connected?: never }>({
-    url: "/api/thesis/tasks",
+    url: `/api/thesis/tasks?projectId=${encodeURIComponent(project.id)}`,
     revalidate: false,
     refetchEvent: THESIS_EVENT,
   });

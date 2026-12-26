@@ -5,6 +5,10 @@ export interface PersonView {
   email: string | null;
   phone?: string | null;
   role?: string | null;
+  /** Bộ môn (GVHD) */
+  department?: string | null;
+  /** Mã cán bộ */
+  staffCode?: string | null;
 }
 
 export interface MemberView {
@@ -29,6 +33,34 @@ export interface MilestoneView {
   doneAt: string | null;
 }
 
+/** Tiến trình của hội đồng trên hệ thống trường (ISO, null = chưa tới bước đó) */
+export interface CommitteeProgress {
+  createdAt: string | null;
+  submittedAt: string | null;
+  approvedAt: string | null;
+  startedAt: string | null;
+  minutesSubmittedAt: string | null;
+  finalizedAt: string | null;
+  rejectionReason: string | null;
+}
+
+/** Một đề tài được bảo vệ trong cùng hội đồng */
+export interface CommitteeProjectView {
+  remoteId: string;
+  customId: string | null;
+  titleVi: string | null;
+  titleEn: string | null;
+  status: string | null;
+  reviewerStatus: string | null;
+  committeeStatus: string | null;
+  hasSubmittedReport: boolean | null;
+  hasApprovedReport: boolean | null;
+  /** Thành viên hội đồng dự kiến phụ trách đề tài */
+  assessors: string[];
+  /** Là đề tài của người dùng */
+  mine: boolean;
+}
+
 export interface CommitteeView {
   source: "REMOTE" | "MANUAL";
   name: string | null;
@@ -36,10 +68,30 @@ export interface CommitteeView {
   startAt: string | null;
   campus: string | null;
   room: string | null;
+  /** vi | en */
+  language: string | null;
+  department: string | null;
   chair: PersonView | null;
   secretary: PersonView | null;
   members: PersonView[];
   projectCount: number | null;
+  progress: CommitteeProgress | null;
+  projects: CommitteeProjectView[];
+}
+
+/** Thông tin bổ sung của đồ án lấy từ hệ thống trường */
+export interface ProjectExtra {
+  maxStudents: number | null;
+  trainingProgram: string | null;
+  publicNote: string | null;
+  externalSupervisorNote: string | null;
+  /** Ghi chú thay đổi so với giai đoạn trước */
+  changesNote: string | null;
+  rejectionReason: string | null;
+  reviewer: PersonView | null;
+  reviewerApprovedAt: string | null;
+  committeeApprovedAt: string | null;
+  createdAt: string | null;
 }
 
 export interface ProjectView {
@@ -64,6 +116,7 @@ export interface ProjectView {
   members: MemberView[];
   isRegistered: boolean | null;
   isDeferred: boolean | null;
+  extra: ProjectExtra | null;
   syncedAt: string | null;
 }
 
@@ -75,6 +128,17 @@ export interface ProjectOption {
   /** Nhãn ngắn, vd mã đồ án hoặc tên đợt */
   label: string;
   semesterName: string | null;
+  /** Tóm tắt cho thẻ ở trang danh sách */
+  customId: string | null;
+  titleEn: string | null;
+  projectType: string | null;
+  batchName: string | null;
+  status: string | null;
+  supervisorName: string | null;
+  memberCount: number;
+  maxStudents: number | null;
+  defenseAt: string | null;
+  syncedAt: string | null;
 }
 
 /** Phản hồi của GET /api/thesis (tương thích ResourcePayload của useMybkResource) */
@@ -121,6 +185,7 @@ export interface NormalizedProject {
   members: MemberView[];
   isRegistered: boolean | null;
   isDeferred: boolean | null;
+  extra: ProjectExtra;
 }
 
 export interface NormalizedMilestone {
@@ -143,4 +208,7 @@ export interface NormalizedCommittee {
   secretary: PersonView | null;
   members: PersonView[];
   projectCount: number | null;
+  department: string | null;
+  progress: CommitteeProgress;
+  projects: CommitteeProjectView[];
 }

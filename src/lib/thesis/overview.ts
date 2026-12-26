@@ -2,10 +2,13 @@ import { prisma } from "@/lib/prisma";
 import { findHcmutAccount } from "./sync";
 import type {
   BilingualText,
+  CommitteeProgress,
+  CommitteeProjectView,
   CommitteeView,
   MemberView,
   MilestoneView,
   PersonView,
+  ProjectExtra,
   ProjectOption,
   ProjectView,
   ThesisPayload,
@@ -38,7 +41,8 @@ function latestTime(p: {
 
 /**
  * Đọc đồ án đã lưu của người dùng (không gọi hệ thống trường).
- * `projectId` chọn đồ án cần xem; không có hoặc không hợp lệ thì lấy đồ án thuộc đợt mới nhất.
+ * - Không có `projectId`: chỉ trả danh sách đồ án (trang lưới), `project` = null.
+ * - Có `projectId`: trả chi tiết đúng đồ án đó; không thuộc người dùng thì `project` = null.
  */
 export async function getThesisOverview(
   userId: string,
@@ -62,8 +66,7 @@ export async function getThesisOverview(
       latestTime(b) - latestTime(a) ||
       (a.source === "REMOTE" ? -1 : 1) - (b.source === "REMOTE" ? -1 : 1)
   );
-  const project =
-    sorted.find((p) => p.id === projectId) ?? sorted[0] ?? null;
+  const project = projectId ? sorted.find((p) => p.id === projectId) ?? null : null;
 
   const projects: ProjectOption[] = sorted.map((p) => ({
     id: p.id,
@@ -71,6 +74,16 @@ export async function getThesisOverview(
     title: p.titleVi || p.titleEn || "Đồ án chưa đặt tên",
     label: p.customId || p.batchName || (p.source === "MANUAL" ? "Nhập tay" : "Đồ án"),
     semesterName: p.semesterName,
+    customId: p.customId,
+    titleEn: p.titleEn,
+    projectType: p.projectType,
+    batchName: p.batchName,
+    status: p.status,
+    supervisorName: parseJson<PersonView | null>(p.supervisorJson, null)?.name ?? null,
+    memberCount: parseJson<MemberView[]>(p.membersJson, []).length,
+    maxStudents: parseJson<ProjectExtra | null>(p.extraJson, null)?.maxStudents ?? null,
+    defenseAt: iso(p.committee?.startAt),
+    syncedAt: iso(p.syncedAt),
   }));
 
   const view: ProjectView | null = project
@@ -96,6 +109,7 @@ export async function getThesisOverview(
         members: parseJson<MemberView[]>(project.membersJson, []),
         isRegistered: project.isRegistered,
         isDeferred: project.isDeferred,
+        extra: parseJson<ProjectExtra | null>(project.extraJson, null),
         syncedAt: iso(project.syncedAt),
       }
     : null;
@@ -119,10 +133,14 @@ export async function getThesisOverview(
         startAt: iso(c.startAt),
         campus: c.campus,
         room: c.room,
+        language: c.language,
+        department: c.department,
         chair: parseJson<PersonView | null>(c.chairJson, null),
         secretary: parseJson<PersonView | null>(c.secretaryJson, null),
         members: parseJson<PersonView[]>(c.membersJson, []),
         projectCount: c.projectCount,
+        progress: parseJson<CommitteeProgress | null>(c.progressJson, null),
+        projects: parseJson<CommitteeProjectView[]>(c.projectsJson, []),
       }
     : null;
 

@@ -4,7 +4,7 @@ import { ThesisError } from "./errors";
 /**
  * Bộ gọi hệ thống quản lý đồ án của trường (project-cse.hcmut.edu.vn). CHỈ GỌI GET.
  *
- * Luồng đăng nhập (đã khảo sát, xem THESIS_PLAN.md mục 0.5, 0.6):
+ * Luồng đăng nhập (đã khảo sát, xem docs/THESIS_PLAN.md mục 0.5, 0.6):
  *   access token Google (scope hẹp) -> POST /auth/google/validate -> JWT 24 giờ (cookie auth_token)
  *   -> gửi lại bằng `Authorization: Bearer <jwt>`.
  *

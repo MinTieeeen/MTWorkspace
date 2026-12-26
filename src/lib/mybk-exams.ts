@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma } from "./prisma";
 import {
   getMyBkAccountForUser,
+  inTurn,
   isSuspiciousShrink,
   isUnchanged,
   planMissingDeletes,
@@ -10,6 +11,8 @@ import {
   type MissingTracker,
 } from "./mybk-cache";
 import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
+import { noticeExams, type SyncDiff } from "./notifications/sync-notices";
+import type { ExamRow } from "./notifications/exam-events";
 import {
   filterRelevantSemesters,
   RawMyBkSemesterOption,
@@ -401,7 +404,7 @@ export async function upsertExamItemsToPostgres(
   semesterYear: string,
   rawItems: RawMyBkExamItem[],
   semesters?: RawMyBkSemesterOption[]
-): Promise<NormalizedExamItem[]> {
+): Promise<SyncDiff<ExamRow>> {
   const cached = await readExamsCache(studentId);
   const prepMap = new Map<string, ExamPrepStatus>(
     Object.entries(cached?.prepStatuses || {}) as Array<[string, ExamPrepStatus]>
@@ -493,7 +496,11 @@ export async function upsertExamItemsToPostgres(
   };
   await writeExamsCache(studentId, nextCache);
 
-  return normalized;
+  return {
+    before: deduplicateExamItems(existingRows),
+    after: normalized,
+    deleted: existingRows.filter((r) => deleted.has(String(r.examId))),
+  };
 }
 
 export async function getStoredExams(userId: string, semesterYear?: string): Promise<{
@@ -649,10 +656,17 @@ export async function revalidateExamsFromMyBk(
       semesterYear,
     });
     if (items.length > 0) {
-      await upsertExamItemsToPostgres(account.studentId, semesterYear, items, semesters);
+      await inTurn(`exams:${account.studentId}`, async () => {
+        const diff = await upsertExamItemsToPostgres(account.studentId, semesterYear, items, semesters);
+        if (semesterYear !== "ALL") await noticeExams(userId, account.studentId, semesterYear, diff);
+      });
     } else {
       // Rỗng (chưa có lịch thi hoặc myBK lỗi): giữ nguyên lịch thi đã lưu, chỉ cập nhật học kỳ
       await saveExamSemesters(account.studentId, semesters);
+      // myBK phản hồi bình thường mà học kỳ chưa có lịch thi: lấy mốc, để lần có lịch sau này được báo
+      if (semesters.length > 0 && semesterYear !== "ALL") {
+        await noticeExams(userId, account.studentId, semesterYear, { before: [], after: [], deleted: [] });
+      }
     }
   });
 

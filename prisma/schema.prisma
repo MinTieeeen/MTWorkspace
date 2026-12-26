@@ -18,6 +18,8 @@ model User {
 
   googleAccounts GoogleAccount[]
   myBkAccount    MyBkAccount?
+  telegramLink      TelegramLink?
+  telegramLinkCodes TelegramLinkCode[]
 }
 
 model GoogleAccount {
@@ -288,7 +290,7 @@ model AcademicSyncNotification {
 }
 
 // =====================================================================
-// Phân hệ Đồ án chuyên ngành (xem THESIS_PLAN.md)
+// Phân hệ Đồ án chuyên ngành (xem docs/THESIS_PLAN.md)
 // =====================================================================
 
 /// Trạng thái kết nối tới hệ thống đồ án của trường (không lưu token hay cookie)
@@ -331,6 +333,7 @@ model ThesisProject {
   membersJson       String?  @db.Text            // [{ studentId, name }]
   isRegistered      Boolean?
   isDeferred        Boolean?
+  extraJson         String?  @db.Text            // ProjectExtra: số SV tối đa, CTĐT, ghi chú, phản biện...
   contentHash       String?
   syncedAt          DateTime?
   createdAt         DateTime @default(now())
@@ -377,6 +380,9 @@ model ThesisCommittee {
   secretaryJson String?   @db.Text
   membersJson   String?   @db.Text           // [{ name, email, role }]
   projectCount  Int?
+  department    String?
+  progressJson  String?   @db.Text           // CommitteeProgress: lập, duyệt, bắt đầu, biên bản, hoàn tất
+  projectsJson  String?   @db.Text           // CommitteeProjectView[]: đề tài cùng hội đồng (mã, tên, trạng thái)
   contentHash   String?
   syncedAt      DateTime?
   updatedAt     DateTime  @updatedAt
@@ -486,7 +492,7 @@ model GradeComponentType {
 }
 
 // =====================================================================
-// Thông báo (NOTIFICATIONS_PLAN.md)
+// Thông báo (docs/NOTIFICATIONS_PLAN.md)
 // =====================================================================
 
 /// Một thông báo của người dùng (hộp thông báo trong workspace là nguồn chính)
@@ -494,7 +500,7 @@ model Notification {
   id        String    @id @default(cuid())
   userId    String
   category  String // GRADE | EXAM | TIMETABLE | SYSTEM
-  type      String // mã trường hợp: G1..G6, E1..E6, T1..T6, S1..S4
+  type      String // mã trường hợp: G1, G5, E1..E6, T1..T6, S1..S4
   severity  String    @default("normal") // low | normal | high
   title     String
   body      String    @db.Text
@@ -554,4 +560,53 @@ model NotificationSettings {
   silentLowPriority Boolean  @default(true)
   morningDigestAt   String   @default("06:30")
   updatedAt         DateTime @updatedAt
+}
+
+/// Liên kết Telegram: mỗi người dùng một chat riêng tư. Ngắt liên kết = xóa dòng.
+model TelegramLink {
+  userId     String   @id
+  /// chat.id mã hóa (credential-crypto); null khi BLOCKED
+  chatId     String?  @db.Text
+  /// HMAC của chat.id, để tìm người dùng khi nhận /stop
+  chatIdHash String?  @unique
+  username   String?
+  firstName  String?
+  status     String   @default("ACTIVE") // ACTIVE | BLOCKED (người dùng chặn bot / chat không còn)
+  linkedAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Mã liên kết dùng một lần trong deep link ?start=<mã>; chỉ lưu bản băm, dùng xong thì xóa
+model TelegramLinkCode {
+  codeHash  String   @id
+  userId    String
+  expiresAt DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Khóa thuê có hạn để chỉ một tiến trình chạy một việc nền; hết hạn thì tiến trình khác nhận
+model WorkerLease {
+  name      String   @id
+  holder    String
+  expiresAt DateTime
+  /// Vị trí đã xử lý (Telegram: update_id kế tiếp)
+  cursor    BigInt?
+}
+
+/// Nhật ký việc nền theo người dùng; cũng là căn cứ tính lần chạy kế tiếp và lùi thời gian khi lỗi
+model JobRun {
+  id         String    @id @default(cuid())
+  job        String // transcript | exams | timetable
+  userId     String?
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+  status     String    @default("RUNNING") // RUNNING | OK | ERROR | INTERRUPTED (máy chủ dừng giữa chừng)
+  error      String? // chỉ lưu mã lỗi
+
+  @@index([userId, job, startedAt])
+  @@index([startedAt])
 }

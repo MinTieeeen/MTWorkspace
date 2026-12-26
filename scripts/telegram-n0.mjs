@@ -1,4 +1,4 @@
-// N0 (NOTIFICATIONS_PLAN.md): kiểm tra Telegram Bot trước khi tích hợp.
+// N0 (docs/NOTIFICATIONS_PLAN.md): kiểm tra Telegram Bot trước khi tích hợp.
 // Không cần thư viện. Không bao giờ in token. Chạy:
 //   node --env-file=.env scripts/telegram-n0.mjs <lệnh>
 // Lệnh:

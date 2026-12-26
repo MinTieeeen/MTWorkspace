@@ -1,4 +1,4 @@
-// Danh mục các trường hợp thông báo (NOTIFICATIONS_PLAN.md mục 5). Thuần, dùng chung client + server.
+// Danh mục các trường hợp thông báo (docs/NOTIFICATIONS_PLAN.md mục 5). Thuần, dùng chung client + server.
 
 export type NotificationCategory = "GRADE" | "EXAM" | "TIMETABLE" | "SYSTEM";
 export type NotificationSeverity = "low" | "normal" | "high";
@@ -19,12 +19,8 @@ export interface NotificationTypeDef {
 
 export const NOTIFICATION_TYPES = {
   // ---- Điểm số
-  G1: { category: "GRADE", severity: "normal", label: "Điểm tổng kết mới", hint: "Môn vừa có điểm tổng kết", inApp: true, telegram: true },
-  G2: { category: "GRADE", severity: "high", label: "Điểm tổng kết thay đổi", hint: "Phúc khảo, sửa điểm", inApp: true, telegram: true },
-  G3: { category: "GRADE", severity: "low", label: "Điểm thành phần", hint: "Có điểm thành phần mới hoặc thay đổi", inApp: true, telegram: false },
-  G4: { category: "GRADE", severity: "high", label: "Trượt môn / vắng thi", hint: "Môn có điểm F hoặc vắng thi", inApp: true, telegram: true },
-  G5: { category: "GRADE", severity: "normal", label: "Đủ điểm học kỳ", hint: "GPA học kỳ, điểm TBTL, xếp loại", inApp: true, telegram: true },
-  G6: { category: "GRADE", severity: "normal", label: "Xếp loại thay đổi", hint: "Lên hoặc xuống bậc xếp loại", inApp: true, telegram: true },
+  G1: { category: "GRADE", severity: "normal", label: "Điểm tổng kết môn", hint: "Môn vừa có điểm tổng kết, kèm các cột điểm thành phần", inApp: true, telegram: true },
+  G5: { category: "GRADE", severity: "normal", label: "Điểm học kỳ", hint: "Đủ điểm mọi môn: bảng điểm cả học kỳ, GPA, điểm TBTL", inApp: true, telegram: true },
   // ---- Lịch thi
   E1: { category: "EXAM", severity: "normal", label: "Lịch thi mới", hint: "Môn mới có lịch thi", inApp: true, telegram: true },
   E2: { category: "EXAM", severity: "high", label: "Lịch thi thay đổi", hint: "Đổi ngày, giờ, phòng, cơ sở", inApp: true, telegram: true },
@@ -36,7 +32,7 @@ export const NOTIFICATION_TYPES = {
   T1: { category: "TIMETABLE", severity: "normal", label: "Thời khóa biểu mới", hint: "TKB học kỳ mới đã có", inApp: true, telegram: true },
   T2: { category: "TIMETABLE", severity: "high", label: "Buổi học thay đổi", hint: "Đổi phòng, tiết, tuần học, giảng viên", inApp: true, telegram: true },
   T3: { category: "TIMETABLE", severity: "normal", label: "Thêm / hủy môn", hint: "Môn được thêm hoặc bỏ khỏi TKB", inApp: true, telegram: true },
-  T4: { category: "TIMETABLE", severity: "low", label: "Tóm tắt buổi sáng", hint: "Lịch học trong ngày", inApp: false, telegram: true },
+  T4: { category: "TIMETABLE", severity: "low", label: "Tóm tắt buổi sáng", hint: "Lịch học và lịch thi trong ngày", inApp: false, telegram: true },
   T5: { category: "TIMETABLE", severity: "normal", label: "Nhắc trước giờ học", hint: "Trước giờ học (mặc định 30 phút)", inApp: false, telegram: true, leadMinutes: 30 },
   T6: { category: "TIMETABLE", severity: "low", label: "Tóm tắt tuần", hint: "Chủ nhật 20:00", inApp: true, telegram: true },
   // ---- Hệ thống

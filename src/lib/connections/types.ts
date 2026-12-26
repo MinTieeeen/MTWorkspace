@@ -1,6 +1,6 @@
 // Kiểu dữ liệu của Trung tâm kết nối (dùng chung server và giao diện).
 
-export type ProviderId = "GOOGLE" | "MYBK" | "PROJECT_CSE";
+export type ProviderId = "GOOGLE" | "MYBK" | "PROJECT_CSE" | "TELEGRAM";
 
 export type ConnState =
   | "NOT_CONNECTED"
@@ -74,6 +74,7 @@ export const PROVIDER_LABEL: Record<ProviderId, string> = {
   GOOGLE: "Google",
   MYBK: "myBK",
   PROJECT_CSE: "Hệ thống đồ án",
+  TELEGRAM: "Telegram",
 };
 
 export const STATE_LABEL: Record<ConnState, string> = {

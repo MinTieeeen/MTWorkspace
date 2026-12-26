@@ -1,116 +1,134 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
 import {
-  CalendarClock,
+  CalendarDays,
   FolderKanban,
-  ListChecks,
-  NotebookPen,
+  KeyRound,
   Pencil,
   RefreshCw,
-  Link2,
-  KeyRound,
-  Gavel,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "@/components/ui/toast";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { SegmentedTabs } from "@/components/ui/segmented-tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  ConnectPrompt,
-  EmptyState,
-  ErrorState,
-  StaleBanner,
-} from "@/components/ui/state";
-import {
-  CommitteeCard,
-  ProjectCard,
-} from "@/components/thesis/overview-cards";
-import { MilestoneRoadmap } from "@/components/thesis/milestone-roadmap";
-import { Select } from "@/components/ui/select";
-import { Card } from "@/components/ui/card";
-import { LinksTab } from "@/components/thesis/links-tab";
-import { MeetingsTab } from "@/components/thesis/meetings-tab";
-import { NotesTab } from "@/components/thesis/notes-tab";
-import { TasksTab } from "@/components/thesis/tasks-tab";
+import { ConnectPrompt, EmptyState, ErrorState, StaleBanner } from "@/components/ui/state";
+import { MyBkSyncControls } from "@/components/mybk/sync-controls";
 import { ManualProjectModal } from "@/components/thesis/manual-project-modal";
-import { ApprovalStatusModal } from "@/components/thesis/approval-status-modal";
-import { ProjectDetailModal } from "@/components/thesis/project-detail-modal";
+import { PROJECT_TYPE } from "@/components/thesis/overview-cards";
 import { useMybkResource } from "@/lib/use-mybk-resource";
-import type { ThesisPayload } from "@/lib/thesis/types";
 import { startGoogleLink } from "@/lib/auth/links";
+import { approvalStepState, thesisStatusLabel, type StepState } from "@/lib/thesis/milestones";
+import { fmtVnDate } from "@/lib/thesis/format";
+import type { ProjectOption, ThesisPayload } from "@/lib/thesis/types";
 
-type Tab = "overview" | "meetings" | "tasks" | "notes" | "links";
+const DOT: Record<StepState, string> = {
+  done: "bg-success",
+  pending: "bg-warning",
+  rejected: "bg-danger",
+  unknown: "bg-muted-foreground/40",
+};
 
-const TABS = [
-  { value: "overview", label: "Tổng quan", icon: <FolderKanban className="h-4 w-4" /> },
-  { value: "meetings", label: "Cuộc họp", icon: <CalendarClock className="h-4 w-4" /> },
-  { value: "tasks", label: "Công việc", icon: <ListChecks className="h-4 w-4" /> },
-  { value: "notes", label: "Ghi chú", icon: <NotebookPen className="h-4 w-4" /> },
-  { value: "links", label: "Tài liệu", icon: <Link2 className="h-4 w-4" /> },
-] as const;
+function typeLabel(p: ProjectOption): string {
+  if (p.source === "MANUAL") return "Nhập tay";
+  return (p.projectType && PROJECT_TYPE[p.projectType]) || p.batchName || "Đồ án";
+}
 
-function ThesisSkeleton() {
+function ProjectCard({ p }: { p: ProjectOption }) {
+  const step = approvalStepState(p.status);
+  return (
+    <Link
+      href={`/thesis/${p.id}`}
+      className="group flex flex-col gap-3 rounded-2xl border bg-card p-5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <Badge tone={p.source === "MANUAL" ? "neutral" : "primary"}>{typeLabel(p)}</Badge>
+        {p.status && p.source === "REMOTE" && (
+          <span
+            className={cn("h-2.5 w-2.5 shrink-0 rounded-full", DOT[step])}
+            title={thesisStatusLabel(p.status)}
+            aria-label={thesisStatusLabel(p.status)}
+          />
+        )}
+      </div>
+
+      <div className="min-w-0">
+        {p.semesterName && <p className="text-xs text-muted-foreground">{p.semesterName}</p>}
+        <h3 className="mt-1 font-display text-base font-bold leading-snug text-foreground group-hover:text-primary">
+          {p.title}
+        </h3>
+        {p.supervisorName && <p className="mt-1.5 text-[13px] text-muted-foreground">{p.supervisorName}</p>}
+      </div>
+
+      <div className="mt-auto flex items-center gap-4 border-t pt-3 text-[13px] text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5" title="Số thành viên">
+          <Users />
+          <span className="font-mono tabular-nums">
+            {p.memberCount}
+            {p.maxStudents ? `/${p.maxStudents}` : ""}
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5" title="Ngày bảo vệ">
+          <CalendarDays />
+          <span className={cn("font-mono tabular-nums", !p.defenseAt && "text-muted-foreground")}>
+            {p.defenseAt ? fmtVnDate(p.defenseAt) : "—"}
+          </span>
+        </span>
+      </div>
+    </Link>
+  );
+}
+
+function ListSkeleton() {
   return (
     <div className="mx-auto max-w-6xl space-y-4">
-      <Skeleton className="h-14 w-full" />
-      <div className="grid gap-4 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-5">
-          <Skeleton className="h-52 w-full" />
-          <Skeleton className="h-72 w-full" />
-        </div>
-        <div className="space-y-4 lg:col-span-7">
-          <Skeleton className="h-96 w-full" />
-        </div>
+      <Skeleton className="h-16 w-full" />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} className="h-56 w-full" />
+        ))}
       </div>
     </div>
   );
 }
 
-export default function ThesisPage() {
-  // Đồ án (theo học kỳ) đang xem; null = server chọn học kỳ mới nhất
-  const [projectId, setProjectId] = useState<string | null>(null);
+/** Danh sách đồ án lấy từ hệ thống trường (và đồ án nhập tay), bấm vào để xem chi tiết */
+export default function ThesisListPage() {
   const thesis = useMybkResource<ThesisPayload>({
-    url: `/api/thesis${projectId ? `?project=${encodeURIComponent(projectId)}` : ""}`,
-    isEmpty: (d) => !d.project,
+    url: "/api/thesis",
+    isEmpty: (d) => d.projects.length === 0,
   });
   const data = thesis.data;
-
-  const [tab, setTab] = useState<Tab>("overview");
   const [refreshing, setRefreshing] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
-  const [statusOpen, setStatusOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  // Cập nhật mỗi 30 giây để đổi trạng thái mốc đúng lúc
-  const [nowMs, setNowMs] = useState<number | null>(null);
-
-  useEffect(() => {
-    setNowMs(Date.now());
-    const t = setInterval(() => setNowMs(Date.now()), 30000);
-    return () => clearInterval(t);
-  }, []);
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       const ok = await thesis.refresh(true);
-      if (ok) toast.success("Đã cập nhật Đồ án");
-      else toast.error("Không thể làm mới Đồ án");
+      if (ok) toast.success("Đã cập nhật danh sách đồ án");
+      else toast.error("Không thể làm mới đồ án");
     } finally {
       setRefreshing(false);
     }
   };
-
-  /** Sau khi lưu nhập tay: yêu cầu hook tải lại */
   const handleSaved = () => window.dispatchEvent(new Event("mt-mybk-updated"));
-
-  // Liên kết Google @hcmut.edu.vn để đồng bộ đồ án từ hệ thống trường
   const linkGoogle = () => startGoogleLink({ hint: "hcmut" });
 
-  if ((!data && thesis.status === "loading") || nowMs === null) {
-    return <ThesisSkeleton />;
-  }
+  const manualModal = (
+    <ManualProjectModal
+      open={manualOpen}
+      onClose={() => setManualOpen(false)}
+      project={null}
+      committee={null}
+      onSaved={handleSaved}
+    />
+  );
+
+  if (!data && thesis.status === "loading") return <ListSkeleton />;
 
   if (thesis.status === "error" && thesis.authRequired) {
     return (
@@ -127,55 +145,40 @@ export default function ThesisPage() {
     );
   }
 
-  if (thesis.status === "error") {
+  if (thesis.status === "error" && !data) {
     return (
       <div className="mx-auto max-w-2xl pt-10">
-        <ErrorState
-          title="Không tải được đồ án"
-          message={thesis.error ?? undefined}
-          onRetry={thesis.retry}
-        />
+        <ErrorState title="Không tải được đồ án" message={thesis.error ?? undefined} onRetry={thesis.retry} />
       </div>
     );
   }
 
-  const project = data?.project ?? null;
+  const projects = data?.projects ?? [];
+  const linked = Boolean(data?.linked);
 
-  // Phiên trường hết hạn mà chưa có dữ liệu đã lưu
-  if (!project && (thesis.status === "sso-expired" || thesis.status === "not-connected")) {
+  // Chưa có đồ án nào
+  if (projects.length === 0) {
     const expired = thesis.status === "sso-expired";
     return (
       <div className="mx-auto max-w-2xl space-y-3 pt-10">
-        <ConnectPrompt
-          expired={expired}
-          title={expired ? "Phiên đăng nhập trường đã hết hạn" : "Chưa liên kết tài khoản HCMUT"}
-          description="Đăng nhập Google bằng tài khoản @hcmut.edu.vn để lấy thông tin đồ án từ hệ thống của trường."
-          actionLabel="Liên kết Google HCMUT"
-          onConnect={linkGoogle}
-        />
-        <div className="text-center">
-          <Button variant="ghost" size="sm" onClick={() => setManualOpen(true)}>
-            <Pencil className="h-3.5 w-3.5" />
-            Hoặc nhập thông tin tay
-          </Button>
-        </div>
-        <ManualProjectModal
-          open={manualOpen}
-          onClose={() => setManualOpen(false)}
-          project={null}
-          committee={null}
-          onSaved={handleSaved}
-        />
-      </div>
-    );
-  }
-
-  // Chưa có đồ án nào
-  if (!project) {
-    const linked = Boolean(data?.linked);
-    return (
-      <div className="mx-auto max-w-2xl space-y-3 pt-10">
-        {linked ? (
+        {expired || !linked ? (
+          <EmptyState
+            icon={<KeyRound />}
+            title={expired ? "Phiên đăng nhập trường đã hết hạn" : "Chưa liên kết tài khoản HCMUT"}
+            description="Liên kết Google @hcmut.edu.vn để tự lấy danh sách đồ án, hoặc nhập tay nếu chỉ muốn dùng công cụ quản lý."
+            action={
+              <div className="flex flex-wrap justify-center gap-2">
+                <Button size="sm" onClick={linkGoogle}>
+                  Liên kết Google HCMUT
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => setManualOpen(true)}>
+                  <Pencil className="h-3.5 w-3.5" />
+                  Nhập tay
+                </Button>
+              </div>
+            }
+          />
+        ) : (
           <EmptyState
             icon={<FolderKanban />}
             title="Chưa thấy đồ án của bạn"
@@ -193,45 +196,11 @@ export default function ThesisPage() {
               </div>
             }
           />
-        ) : (
-          <EmptyState
-            icon={<KeyRound />}
-            title="Chưa liên kết tài khoản HCMUT"
-            description="Liên kết Google @hcmut.edu.vn để tự lấy thông tin đồ án, hoặc nhập tay nếu chỉ muốn dùng công cụ quản lý."
-            action={
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button size="sm" onClick={linkGoogle}>
-                  Liên kết Google HCMUT
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => setManualOpen(true)}>
-                  <Pencil className="h-3.5 w-3.5" />
-                  Nhập tay
-                </Button>
-              </div>
-            }
-          />
         )}
-        <ManualProjectModal
-          open={manualOpen}
-          onClose={() => setManualOpen(false)}
-          project={null}
-          committee={null}
-          onSaved={handleSaved}
-        />
+        {manualModal}
       </div>
     );
   }
-
-  const isManual = project.source === "MANUAL";
-  const projects = data?.projects ?? [];
-  // LOV học kỳ: mỗi đồ án thuộc một học kỳ; học kỳ trùng tên thì thêm mã đồ án cho phân biệt
-  const semesterOptions = projects.map((p) => {
-    const base = p.semesterName || p.label;
-    const dup = projects.filter((x) => (x.semesterName || x.label) === base).length > 1;
-    return { id: p.id, text: dup ? `${base} · ${p.label}` : base };
-  });
-  const milestones = data?.milestones ?? [];
-  const committee = data?.committee ?? null;
 
   return (
     <div className="mx-auto max-w-6xl space-y-4">
@@ -240,122 +209,32 @@ export default function ThesisPage() {
           lastSyncedAt={thesis.lastSyncedAt}
           message={thesis.error ?? "Đang hiển thị dữ liệu đồ án đã lưu, chưa cập nhật được từ trường"}
           refreshing={refreshing}
-          onRefresh={data?.linked ? handleRefresh : undefined}
+          onRefresh={linked ? handleRefresh : undefined}
         />
       )}
 
-      {/* ===== Điều khiển: tab · nguồn · làm mới ===== */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <SegmentedTabs
-            value={tab}
-            onChange={setTab}
-            options={TABS.map((t) => ({ value: t.value, label: t.label, icon: t.icon }))}
-            className="max-w-full overflow-x-auto"
+        <h1 className="flex items-center gap-2 font-display text-base font-bold text-foreground">
+          <FolderKanban className="h-[18px] w-[18px] text-primary" />
+          Đồ án của bạn
+          <span className="font-mono text-sm font-normal text-muted-foreground">{projects.length}</span>
+        </h1>
+        {linked && (
+          <MyBkSyncControls
+            lastSyncedAt={thesis.lastSyncedAt}
+            refreshing={refreshing || thesis.refreshing}
+            failed={thesis.isStale}
+            onRefresh={handleRefresh}
           />
-        </div>
-        <div className="flex items-center gap-2">
-          <Select
-            value={project.id}
-            onChange={(e) => setProjectId(e.target.value)}
-            aria-label="Chọn học kỳ"
-            title="Chọn học kỳ / đồ án"
-            className="max-w-[16rem] truncate"
-          >
-            {semesterOptions.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.text}
-              </option>
-            ))}
-          </Select>
-          {isManual && (
-            <Button variant="secondary" size="sm" onClick={() => setManualOpen(true)}>
-              <Pencil className="h-3.5 w-3.5" />
-              Sửa
-            </Button>
-          )}
-          {data?.linked && (
-            <Button
-              variant="secondary"
-              size="icon"
-              onClick={handleRefresh}
-              disabled={refreshing}
-              aria-label="Làm mới từ hệ thống trường"
-              title="Làm mới từ hệ thống trường"
-            >
-              <RefreshCw
-                className={cn(
-                  "h-4 w-4",
-                  (refreshing || thesis.refreshing) && "animate-spin"
-                )}
-              />
-            </Button>
-          )}
-        </div>
+        )}
       </div>
 
-      {tab === "overview" ? (
-        <div className="mt-stagger space-y-4">
-          <div className="grid items-start gap-4 lg:grid-cols-12">
-            {/* Trái: hội đồng bảo vệ */}
-            <div className="space-y-4 lg:col-span-5">
-              {committee ? (
-                <CommitteeCard committee={committee} nowMs={nowMs} />
-              ) : (
-                <Card className="flex items-center gap-3 px-5 py-4">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                    <Gavel className="h-[18px] w-[18px]" />
-                  </span>
-                  <div>
-                    <p className="font-display text-sm font-semibold text-foreground">
-                      Hội đồng bảo vệ
-                    </p>
-                    <p className="text-[13px] text-muted-foreground">
-                      Chưa có lịch bảo vệ. Trường sẽ công bố sau.
-                    </p>
-                  </div>
-                </Card>
-              )}
-            </div>
-            {/* Phải: hồ sơ đồ án */}
-            <div className="lg:col-span-7">
-              <ProjectCard
-                project={project}
-                onOpenDetail={() => setDetailOpen(true)}
-                onOpenStatus={() => setStatusOpen(true)}
-              />
-            </div>
-          </div>
-          {/* Dưới: lộ trình theo chặng */}
-          <MilestoneRoadmap milestones={milestones} nowMs={nowMs} />
-        </div>
-      ) : tab === "meetings" ? (
-        <MeetingsTab project={project} nowMs={nowMs} />
-      ) : tab === "tasks" ? (
-        <TasksTab project={project} nowMs={nowMs} />
-      ) : tab === "notes" ? (
-        <NotesTab project={project} nowMs={nowMs} />
-      ) : (
-        <LinksTab project={project} />
-      )}
-
-      <ApprovalStatusModal
-        open={statusOpen}
-        onClose={() => setStatusOpen(false)}
-        project={project}
-      />
-      <ProjectDetailModal
-        open={detailOpen}
-        onClose={() => setDetailOpen(false)}
-        project={project}
-      />
-      <ManualProjectModal
-        open={manualOpen}
-        onClose={() => setManualOpen(false)}
-        project={isManual ? project : null}
-        committee={isManual ? committee : null}
-        onSaved={handleSaved}
-      />
+      <div className="mt-stagger grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {projects.map((p) => (
+          <ProjectCard key={p.id} p={p} />
+        ))}
+      </div>
+      {manualModal}
     </div>
   );
 }

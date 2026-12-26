@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getFeatureFlags } from "@/lib/features/eligibility";
 import { decodeMyBkJwt } from "@/lib/mybk";
 import { isGoogleOAuthConfigured } from "@/lib/google-auth";
+import { getLinkView } from "@/lib/telegram/link";
 import {
   worstState,
   type ConnectionView,
@@ -24,7 +25,7 @@ function mapAuthState(authState: string | null | undefined): ConnState {
 }
 
 export async function listConnections(userId: string): Promise<ConnectionsPayload | null> {
-  const [user, googleAccounts, mybk, cse, features] = await Promise.all([
+  const [user, googleAccounts, mybk, cse, features, telegram] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, name: true, primaryEmail: true, avatarUrl: true },
@@ -59,6 +60,7 @@ export async function listConnections(userId: string): Promise<ConnectionsPayloa
     }),
     prisma.projectCseConnection.findUnique({ where: { userId } }),
     getFeatureFlags(userId),
+    getLinkView(userId),
   ]);
   if (!user) return null;
 
@@ -114,6 +116,16 @@ export async function listConnections(userId: string): Promise<ConnectionsPayloa
     requires: [{ provider: "GOOGLE", accountType: "HCMUT", satisfied: hasHcmut }],
     lastSyncedAt: iso(cse?.lastSyncedAt),
     lastError: cse?.lastError ?? null,
+  });
+
+  // ----- Telegram -----
+  connections.push({
+    provider: "TELEGRAM",
+    key: "TELEGRAM",
+    label: telegram.username ? `@${telegram.username}` : telegram.firstName,
+    state: telegram.status === "ACTIVE" ? "CONNECTED" : "NOT_CONNECTED",
+    lastSyncedAt: null,
+    lastError: telegram.status === "BLOCKED" ? "BLOCKED" : null,
   });
 
   return {

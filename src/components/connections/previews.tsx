@@ -1,48 +1,9 @@
 "use client";
 
-// Phần giới thiệu từng kết nối: mô tả, các tính năng dùng dữ liệu của kết nối và ảnh minh họa.
-// Ảnh minh họa dựng bằng giao diện (dữ liệu mẫu, không phải dữ liệu thật của người dùng).
-// Muốn dùng ảnh chụp thật: đặt file vào /public/connections/... và điền `image` cho tính năng.
+// Ảnh minh họa cho các tính năng trong danh mục ứng dụng (catalog.ts), khóa theo `feature.id`.
+// Dựng bằng giao diện với dữ liệu mẫu (không phải dữ liệu thật của người dùng), tự đổi theo sáng/tối.
 
-import {
-  BookOpenCheck,
-  CalendarClock,
-  CalendarDays,
-  FileCheck2,
-  FolderKanban,
-  GraduationCap,
-  LogIn,
-  Mail,
-  Milestone,
-  Users,
-  type LucideIcon,
-} from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { ProviderId } from "@/lib/connections/types";
-
-export interface Feature {
-  id: string;
-  icon: LucideIcon;
-  title: string;
-  text: string;
-  /** Trang trong workspace dùng tính năng này */
-  href?: string;
-  /** Màu nhận diện (bộ ba HSL, trùng màu mục trong dock) */
-  hue: string;
-  /** Ảnh chụp thật (nếu có), ưu tiên hơn ảnh minh họa */
-  image?: string;
-  Preview: () => React.ReactElement;
-}
-
-export interface Showcase {
-  name: string;
-  tagline: string;
-  description: string;
-  source: string;
-  /** Dữ liệu workspace đọc từ dịch vụ này */
-  reads: string[];
-  features: Feature[];
-}
 
 // =============================================================================================
 // Khung ảnh minh họa
@@ -249,97 +210,6 @@ function CurriculumPreview() {
 }
 
 // =============================================================================================
-// Ảnh minh họa: Google
-// =============================================================================================
-
-const MAIL_HUE = "350 50% 60%";
-const CAL_HUE = "217 70% 56%";
-
-function LoginPreview() {
-  return (
-    <div className="flex h-full items-center justify-center">
-      <div className="w-56 rounded-xl border bg-card p-3 shadow-sm">
-        <p className="text-center text-[11px] font-semibold text-foreground">Chọn tài khoản</p>
-        <p className="mb-2 text-center text-[9px] text-muted-foreground">để tiếp tục vào MTWorkspace</p>
-        {[
-          ["S", "sinhvien@gmail.com", "Cá nhân", "152 38% 46%"],
-          ["S", "sinhvien@hcmut.edu.vn", "HCMUT", "199 58% 52%"],
-        ].map(([a, mail, tag, hue]) => (
-          <div key={mail} className="flex items-center gap-2 border-t py-1.5">
-            <span className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: H(hue) }}>
-              {a}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-[10px] text-foreground">{mail}</span>
-            <span className="rounded px-1 text-[8px] font-semibold" style={{ background: H(hue, 0.15), color: H(hue) }}>{tag}</span>
-          </div>
-        ))}
-        <div className="mt-1 flex items-center justify-center gap-1 rounded-md py-1 text-[9px] font-semibold" style={{ background: H(CAL_HUE, 0.12), color: H(CAL_HUE) }}>
-          Vào cùng một workspace
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function MailPreview() {
-  const rows: [string, string, string, boolean][] = [
-    ["P", "Phòng Đào tạo", "HCMUT", true],
-    ["B", "BKeL", "HCMUT", true],
-    ["G", "GitHub", "Cá nhân", false],
-    ["K", "Khoa KH&KT Máy tính", "HCMUT", false],
-  ];
-  return (
-    <div className="flex h-full flex-col gap-1.5">
-      <div className="flex items-center gap-1.5">
-        <span className="text-[11px] font-semibold text-foreground">Hộp thư</span>
-        <span className="rounded-md px-1.5 py-px text-[9px] font-semibold" style={{ background: H(MAIL_HUE, 0.15), color: H(MAIL_HUE) }}>
-          2 chưa đọc
-        </span>
-      </div>
-      {rows.map(([a, from, tag, unread], i) => (
-        <div key={from} className={cn("flex items-center gap-2 rounded-lg px-2 py-1.5", unread ? "bg-card border" : "bg-muted/40")}>
-          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: H(MAIL_HUE, unread ? 1 : 0.5) }}>
-            {a}
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className={cn("truncate text-[10px]", unread ? "font-semibold text-foreground" : "text-muted-foreground")}>{from}</span>
-            <Bar w={`${80 - i * 12}%`} />
-          </span>
-          <span className="shrink-0 text-[8px] font-semibold text-muted-foreground">{tag}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function CalendarPreview() {
-  const cells = Array.from({ length: 28 }, (_, i) => i + 1);
-  const events: Record<number, string> = { 3: TT_HUE, 5: TT_HUE, 10: TT_HUE, 12: TT_HUE, 15: EX_HUE, 18: EX_HUE, 22: EX_HUE, 17: TT_HUE };
-  return (
-    <div className="flex h-full flex-col gap-2">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold text-foreground">Tháng 12</span>
-        <span className="rounded-md px-1.5 py-px text-[9px] font-semibold" style={{ background: H(CAL_HUE, 0.15), color: H(CAL_HUE) }}>
-          Đã xuất sang Google Lịch
-        </span>
-      </div>
-      <div className="grid flex-1 grid-cols-7 gap-1">
-        {cells.map((d) => (
-          <span key={d} className="flex flex-col items-center justify-start gap-0.5 rounded-md bg-muted/40 pt-1">
-            <span className="text-[9px] text-muted-foreground">{d}</span>
-            {events[d] && <span className="h-1 w-3/5 rounded-full" style={{ background: H(events[d]) }} />}
-          </span>
-        ))}
-      </div>
-      <div className="flex gap-3 text-[9px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full" style={{ background: H(TT_HUE) }} />Lịch học</span>
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full" style={{ background: H(EX_HUE) }} />Lịch thi</span>
-      </div>
-    </div>
-  );
-}
-
-// =============================================================================================
 // Ảnh minh họa: Hệ thống đồ án
 // =============================================================================================
 
@@ -443,127 +313,80 @@ function MeetingsPreview() {
 }
 
 // =============================================================================================
-// Nội dung giới thiệu
+// Ảnh minh họa: ứng dụng sắp có
 // =============================================================================================
 
-export const SHOWCASE: Record<ProviderId, Showcase> = {
-  MYBK: {
-    name: "myBK",
-    tagline: "Dữ liệu học tập từ cổng thông tin sinh viên HCMUT",
-    description:
-      "Đăng nhập một lần bằng tài khoản SSO, workspace tự lấy thời khóa biểu, lịch thi, bảng điểm và chương trình đào tạo để bạn xem gọn ở một nơi.",
-    source: "mybk.hcmut.edu.vn",
-    reads: ["Thời khóa biểu", "Lịch thi", "Bảng điểm", "Chương trình đào tạo"],
-    features: [
-      {
-        id: "timetable",
-        icon: CalendarClock,
-        title: "Thời khóa biểu",
-        text: "Lịch học theo tuần, tự cập nhật khi đổi học kỳ hoặc có lớp bù.",
-        href: "/timetable",
-        hue: TT_HUE,
-        Preview: TimetablePreview,
-      },
-      {
-        id: "exams",
-        icon: FileCheck2,
-        title: "Lịch thi",
-        text: "Ca thi giữa kỳ, cuối kỳ kèm phòng và giờ, đếm ngược tới ngày thi.",
-        href: "/exams",
-        hue: EX_HUE,
-        Preview: ExamsPreview,
-      },
-      {
-        id: "grades",
-        icon: GraduationCap,
-        title: "Kết quả học tập",
-        text: "Bảng điểm, Điểm TBTL theo từng học kỳ, thống kê và mô phỏng điểm.",
-        href: "/academic-results",
-        hue: GR_HUE,
-        Preview: GradesPreview,
-      },
-      {
-        id: "curriculum",
-        icon: BookOpenCheck,
-        title: "Tiến độ CTĐT",
-        text: "Số tín chỉ đã tích lũy theo từng khối kiến thức, môn còn thiếu.",
-        href: "/academic-results",
-        hue: TT_HUE,
-        Preview: CurriculumPreview,
-      },
-    ],
-  },
-  GOOGLE: {
-    name: "Google",
-    tagline: "Đăng nhập, hộp thư và lịch",
-    description:
-      "Liên kết tài khoản Google cá nhân và @hcmut.edu.vn. Đăng nhập bằng tài khoản nào cũng vào cùng workspace; cấp thêm quyền để đọc Gmail và xuất lịch.",
-    source: "accounts.google.com",
-    reads: ["Hồ sơ cơ bản", "Gmail (khi cấp quyền)", "Google Lịch (khi cấp quyền)"],
-    features: [
-      {
-        id: "login",
-        icon: LogIn,
-        title: "Đăng nhập",
-        text: "Một chạm, dùng được nhiều tài khoản cho cùng một workspace.",
-        hue: CAL_HUE,
-        Preview: LoginPreview,
-      },
-      {
-        id: "mail",
-        icon: Mail,
-        title: "Hộp thư",
-        text: "Gộp Gmail cá nhân và HCMUT, lọc thư từ trường, khoa, giảng viên.",
-        href: "/mail",
-        hue: MAIL_HUE,
-        Preview: MailPreview,
-      },
-      {
-        id: "calendar",
-        icon: CalendarDays,
-        title: "Google Lịch",
-        text: "Xuất lịch học, lịch thi sang Google Lịch để nhắc trên điện thoại.",
-        href: "/timetable",
-        hue: CAL_HUE,
-        Preview: CalendarPreview,
-      },
-    ],
-  },
-  PROJECT_CSE: {
-    name: "Hệ thống đồ án",
-    tagline: "Đồ án chuyên ngành, đồ án tốt nghiệp của Khoa KH&KT Máy tính",
-    description:
-      "Dùng tài khoản Google @hcmut.edu.vn để đồng bộ (chỉ đọc) thông tin đồ án, các mốc nộp và hội đồng bảo vệ. Cuộc họp và việc cần làm do bạn tự quản lý trong workspace.",
-    source: "project-cse.hcmut.edu.vn",
-    reads: ["Thông tin đồ án", "Các mốc nộp", "Hội đồng bảo vệ"],
-    features: [
-      {
-        id: "project",
-        icon: FolderKanban,
-        title: "Tổng quan đồ án",
-        text: "Đề tài, GVHD, thành viên nhóm và mốc gần nhất.",
-        href: "/thesis",
-        hue: TH_HUE,
-        Preview: ThesisPreview,
-      },
-      {
-        id: "timeline",
-        icon: Milestone,
-        title: "Mốc thời gian",
-        text: "Các hạn nộp theo đợt, đánh dấu mốc đang tới.",
-        href: "/thesis",
-        hue: TH_HUE,
-        Preview: TimelinePreview,
-      },
-      {
-        id: "meetings",
-        icon: Users,
-        title: "Họp & việc cần làm",
-        text: "Ghi lại cuộc họp với GVHD và danh sách việc của nhóm.",
-        href: "/thesis",
-        hue: TH_HUE,
-        Preview: MeetingsPreview,
-      },
-    ],
-  },
+const BK_HUE = "214 62% 50%";
+const TG_HUE = "200 80% 50%";
+
+function DeadlinesPreview() {
+  const rows: [string, string, string, boolean][] = [
+    ["Hệ điều hành", "Lab 4: Lập lịch CPU", "Hôm nay, 23:59", false],
+    ["Mạng máy tính", "Quiz chương 5", "Ngày mai, 21:00", false],
+    ["Cấu trúc dữ liệu", "Bài tập lớn 2", "Th 6, 12/12", false],
+    ["Xác suất thống kê", "Bài tập tuần 11", "Đã nộp", true],
+  ];
+  return (
+    <div className="flex h-full flex-col gap-1.5">
+      <span className="text-[11px] font-semibold text-foreground">Tuần này cần nộp</span>
+      {rows.map(([course, task, due, done], i) => (
+        <div key={task} className={cn("flex items-center gap-2.5 rounded-lg border px-2.5 py-1.5", done ? "bg-muted/40" : "bg-card")}>
+          <span
+            className="h-7 w-1 shrink-0 rounded-full"
+            style={{ background: done ? "hsl(var(--border))" : H(i === 0 ? EX_HUE : BK_HUE) }}
+          />
+          <span className="min-w-0 flex-1">
+            <span className={cn("block truncate text-[11px] font-semibold", done ? "text-muted-foreground line-through" : "text-foreground")}>
+              {task}
+            </span>
+            <span className="block truncate text-[9px] text-muted-foreground">{course}</span>
+          </span>
+          <span
+            className="shrink-0 rounded-md px-1.5 py-px text-[9px] font-semibold"
+            style={{ background: H(i === 0 ? EX_HUE : BK_HUE, 0.14), color: done ? undefined : H(i === 0 ? EX_HUE : BK_HUE) }}
+          >
+            {due}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TelegramPreview() {
+  const msgs = [
+    ["📊 Có điểm CO2017", "CO2017 Hệ điều hành: 8.2 (B+)"],
+    ["📝 Đổi lịch thi CO3093", "CO3093 Mạng máy tính (cuối kỳ): phòng B6-110 → B6-405"],
+    ["📅 07:00 học CO2003", "Cấu trúc dữ liệu và giải thuật, B1-201, CS2"],
+  ];
+  return (
+    <div className="mx-auto flex h-full max-w-xs flex-col gap-2 rounded-xl bg-muted/50 p-3">
+      <div className="flex items-center gap-2 border-b pb-2">
+        <span className="flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold text-white" style={{ background: H(TG_HUE) }}>
+          MT
+        </span>
+        <span className="text-[11px] font-semibold text-foreground">MTWorkspace Bot</span>
+      </div>
+      {msgs.map(([title, body]) => (
+        <div key={title} className="w-[88%] rounded-xl rounded-tl-sm bg-card px-2.5 py-1.5 shadow-sm">
+          <p className="text-[10px] font-semibold text-foreground">{title}</p>
+          <p className="text-[9px] text-muted-foreground">{body}</p>
+          <Bar w="40%" className="mt-1 h-1" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Ảnh minh họa theo `feature.id` trong catalog */
+export const PREVIEWS: Partial<Record<string, () => React.ReactElement>> = {
+  timetable: TimetablePreview,
+  exams: ExamsPreview,
+  grades: GradesPreview,
+  curriculum: CurriculumPreview,
+  project: ThesisPreview,
+  timeline: TimelinePreview,
+  meetings: MeetingsPreview,
+  deadlines: DeadlinesPreview,
+  telegram: TelegramPreview,
 };

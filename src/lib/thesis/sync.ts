@@ -156,7 +156,7 @@ async function syncOneProject(
     const project = normalizeProject(detail, registered);
     if (!project) throw new ThesisError("UPSTREAM");
     const milestones = normalizeTimeline(timeline);
-    const normCommittee = normalizeCommittee(committee);
+    const normCommittee = normalizeCommittee(committee, project.remoteId);
     const hash = contentHash({ project, milestones, committee: normCommittee });
 
     const existing = await prisma.thesisProject.findUnique({
@@ -194,6 +194,7 @@ async function syncOneProject(
       membersJson: json(project.members),
       isRegistered: project.isRegistered,
       isDeferred: project.isDeferred,
+      extraJson: json(project.extra),
       contentHash: hash,
       syncedAt: new Date(),
     };
@@ -233,6 +234,9 @@ async function syncOneProject(
         secretaryJson: json(normCommittee.secretary),
         membersJson: json(normCommittee.members),
         projectCount: normCommittee.projectCount,
+        department: normCommittee.department,
+        progressJson: json(normCommittee.progress),
+        projectsJson: json(normCommittee.projects),
         contentHash: contentHash(normCommittee),
         syncedAt: new Date(),
       };

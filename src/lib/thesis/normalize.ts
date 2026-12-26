@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type {
   BilingualText,
+  CommitteeProjectView,
   MemberView,
   NormalizedCommittee,
   NormalizedMilestone,
@@ -23,6 +24,32 @@ const str = (v: unknown): string | null =>
   typeof v === "string" && v.trim() ? v.trim() : null;
 const bool = (v: unknown): boolean | null =>
   typeof v === "boolean" ? v : null;
+const num = (v: unknown): number | null =>
+  typeof v === "number" && Number.isFinite(v) ? v : null;
+/** Ngày ISO hợp lệ hoặc null */
+const isoDate = (v: unknown): string | null => {
+  const s = str(v);
+  if (!s) return null;
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+};
+/** Ghi chú có thể là HTML: chỉ giữ chữ */
+const plain = (v: unknown): string | null => {
+  const s = str(v);
+  if (!s) return null;
+  const t = s
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return t || null;
+};
+const viName = (v: unknown): string | null => str(rec(rec(v).name).vi) ?? str(rec(v).name);
 
 function bilingual(v: unknown): BilingualText {
   const r = rec(v);
@@ -45,6 +72,8 @@ function person(raw: unknown, role?: string | null): PersonView | null {
     email: str(base.email) ?? str(rec(base.user).email),
     phone: str(base.phone),
     role: role ?? str(r.role),
+    department: viName(base.department),
+    staffCode: str(base.staffId),
   };
 }
 
@@ -97,6 +126,18 @@ export function normalizeProject(
       .filter((x): x is MemberView => x !== null),
     isRegistered: bool(reg.isRegisteredSuccess),
     isDeferred: bool(reg.isDeferred),
+    extra: {
+      maxStudents: num(p.maxStudents),
+      trainingProgram: viName(p.trainingProgram),
+      publicNote: plain(p.publicNote),
+      externalSupervisorNote: plain(p.externalSupervisorNote),
+      changesNote: p.hasChangesFromPreviousStage === true ? plain(p.changesFromPreviousStageNote) : null,
+      rejectionReason: plain(p.rejectionReason),
+      reviewer: person(p.reviewer),
+      reviewerApprovedAt: isoDate(p.reviewerApprovedAt),
+      committeeApprovedAt: isoDate(p.projectedCommitteeApprovedAt),
+      createdAt: isoDate(p.createdAt),
+    },
   };
 }
 
@@ -154,11 +195,49 @@ export function normalizeTimeline(rawTimeline: unknown): NormalizedMilestone[] {
 // Hội đồng bảo vệ
 // ---------------------------------------------------------------------------------------------
 
-export function normalizeCommittee(rawCommittee: unknown): NormalizedCommittee | null {
+/**
+ * `myRemoteId`: đồ án của người dùng, để đánh dấu trong danh sách đề tài cùng hội đồng.
+ * Đề tài khác chỉ lấy mã, tên, trạng thái và người phụ trách; không lưu nội dung hay thông tin sinh viên.
+ */
+export function normalizeCommittee(
+  rawCommittee: unknown,
+  myRemoteId?: string | null
+): NormalizedCommittee | null {
   const c = rec(rawCommittee);
   if (!str(c.id) && !str(c.name)) return null;
   const startRaw = str(c.startTime);
   const startAt = startRaw ? new Date(startRaw) : null;
+
+  // staff.id -> tên, để biết ai phụ trách từng đề tài
+  const staffName = new Map<string, string>();
+  for (const raw of [c.chair, c.secretary, ...arr(c.members)]) {
+    const staff = rec(rec(raw).staff);
+    const id = str(staff.id);
+    const name = fullName(staff);
+    if (id && name) staffName.set(id, name);
+  }
+  const projects: CommitteeProjectView[] = arr(c.projects)
+    .map((raw): CommitteeProjectView | null => {
+      const p = rec(raw);
+      const id = str(p.id);
+      if (!id) return null;
+      return {
+        remoteId: id,
+        customId: str(p.projectCustomId),
+        titleVi: str(rec(p.title).vi),
+        titleEn: str(rec(p.title).en),
+        status: str(p.status),
+        reviewerStatus: str(p.reviewerApprovalStatus),
+        committeeStatus: str(p.projectedCommitteeApprovalStatus),
+        hasSubmittedReport: bool(p.hasSubmittedReport),
+        hasApprovedReport: bool(p.hasApprovedReport),
+        assessors: arr(p.projectedCommitteeMemberIds)
+          .map((x) => staffName.get(String(x)))
+          .filter((x): x is string => Boolean(x)),
+        mine: id === myRemoteId,
+      };
+    })
+    .filter((x): x is CommitteeProjectView => x !== null);
 
   return {
     remoteId: str(c.id),
@@ -173,7 +252,18 @@ export function normalizeCommittee(rawCommittee: unknown): NormalizedCommittee |
     members: arr(c.members)
       .map((m) => person(m, "member"))
       .filter((x): x is PersonView => x !== null),
-    projectCount: Array.isArray(c.projectIds) ? c.projectIds.length : null,
+    projectCount: Array.isArray(c.projectIds) ? c.projectIds.length : projects.length || null,
+    department: viName(c.department),
+    progress: {
+      createdAt: isoDate(c.createdAt),
+      submittedAt: isoDate(c.submittedAt),
+      approvedAt: isoDate(c.approvedAt),
+      startedAt: isoDate(c.startedAt),
+      minutesSubmittedAt: isoDate(c.minutesSubmittedAt),
+      finalizedAt: isoDate(c.finalizedAt),
+      rejectionReason: plain(c.rejectionReason),
+    },
+    projects,
   };
 }
 

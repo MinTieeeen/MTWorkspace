@@ -1,6 +1,6 @@
 # Thông báo: hộp thông báo trong workspace và Telegram
 
-> Trạng thái: **kế hoạch** (chưa triển khai). Lập ngày 29/11/2026. Cùng ngày đổi kênh đẩy từ Zalo Bot sang **Telegram Bot** theo yêu cầu (kết quả tìm hiểu Zalo ở mục 11).
+> Trạng thái: **đang triển khai** (xem mục 8). Lập ngày 29/11/2026. Cùng ngày đổi kênh đẩy từ Zalo Bot sang **Telegram Bot** theo yêu cầu (kết quả tìm hiểu Zalo ở mục 11).
 
 ## 1. Mục tiêu
 
@@ -16,8 +16,8 @@
 |---|---|
 | Phát hiện thay đổi điểm | **Có.** `src/lib/mybk.ts` so sánh điểm tổng kết và điểm thành phần khi đồng bộ bảng điểm, ghi vào bảng `AcademicSyncNotification` (category `GRADE`). Lần nhập đầu không tạo thông báo. |
 | Hiển thị thông báo | **Chưa có.** Không có giao diện nào đọc `AcademicSyncNotification`. |
-| Phát hiện thay đổi lịch thi / TKB | **Chưa có.** `upsertExamItemsToPostgres`, `upsertTimetableItemsToPostgres` chỉ ghi đè, không so sánh. |
-| Đồng bộ ngầm | **Chưa có.** Dữ liệu chỉ làm mới khi người dùng mở trang hoặc bấm làm mới. Đã có đăng nhập SSO tự động (lưu mật khẩu mã hóa, tùy chọn) nên đồng bộ ngầm làm được. |
+| Phát hiện thay đổi lịch thi / TKB | **Có** (N2). |
+| Đồng bộ ngầm | **Có** (N3), khi người dùng bật "Đồng bộ nền" (lưu mật khẩu SSO mã hóa). |
 
 ## 3. Kênh Telegram Bot
 
@@ -51,7 +51,7 @@
 | Lệnh | Trả lời |
 |---|---|
 | `/today` | Lịch học hôm nay (giờ, môn, phòng, cơ sở) |
-| `/week` | Tóm tắt tuần: số ca học, lịch thi trong tuần |
+| `/week` | Lịch học và lịch thi 7 ngày tới, theo từng ngày |
 | `/exams` | Các lịch thi sắp tới |
 | `/grades` | Điểm mới nhất của học kỳ gần nhất, điểm TBTL. Tôn trọng tùy chọn ẩn điểm. |
 | `/settings` | Liên kết mở trang cài đặt thông báo |
@@ -117,15 +117,12 @@ Mức: **C** = cao (gửi cả trong giờ yên lặng nếu sát giờ), **T** 
 
 | Mã | Khi nào | Nội dung Telegram (ví dụ) | Trong app | Telegram | Mức |
 |---|---|---|---|---|---|
-| G1 | Môn có **điểm tổng kết mới** (trước chưa có điểm chữ) | "📊 Có điểm **CO3001** Công nghệ phần mềm: 8.7 (A). Điểm TBTL: 3.52 → 3.53." | ✓ | ✓ | T |
-| G2 | **Điểm tổng kết thay đổi** (phúc khảo, sửa điểm) | "Điểm CO3001 đổi: 7.9 (B) → 8.4 (B+)." | ✓ | ✓ | C |
-| G3 | **Điểm thành phần mới hoặc đổi** (giữa kỳ, bài tập lớn…) | "CO3001: có điểm Kiểm tra giữa kỳ 7.5 (20%)." | ✓ | – | Th |
-| G4 | Môn **trượt (F)** hoặc **vắng thi** (VT) | "⚠️ CO3001: F (3.6). Cần đăng ký học lại." | ✓ | ✓ | C |
-| G5 | **Đủ điểm cả học kỳ**: GPA học kỳ, điểm TBTL, xếp loại | "HK1 26-27 đủ điểm: GPA 3.71, điểm TBTL 3.55 (Giỏi)." | ✓ | ✓ | T |
-| G6 | **Xếp loại thay đổi** (lên / xuống bậc) | "🎉 Điểm TBTL 3.60, lên Xuất sắc." | ✓ | ✓ | T |
+| G1 | Môn có **điểm tổng kết** lần đầu | Tên môn, tín chỉ, học kỳ, từng cột điểm thành phần, điểm tổng kết; môn F / vắng thi có thêm dòng cần học lại | ✓ | ✓ | T |
+| G5 | **Đủ điểm cả học kỳ** | Bảng điểm mọi môn, GPA học kỳ, điểm TBTL và xếp loại | ✓ | ✓ | T |
 
-- Nhiều môn có điểm trong một lần đồng bộ thì gộp thành một tin, liệt kê từng môn.
-- Khi bật `hideScores`, tin Telegram chỉ báo "Có điểm mới môn CO3001" kèm nút "Mở workspace".
+- **Rút gọn ngày 25/12/2026 theo yêu cầu**: bỏ G2 (điểm thay đổi), G3 (điểm thành phần), G4 (trượt môn, nhập vào G1), G6 (đổi xếp loại). Các ghi chú về G2, G3, G4, G6 ở mục 7 là lịch sử.
+- Mỗi môn một tin riêng, không gộp.
+- Khi bật `hideScores`, tin Telegram chỉ báo "Đã có điểm tổng kết CO3001".
 
 ### 5.2 Lịch thi
 
@@ -241,17 +238,41 @@ Biến môi trường mới: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TEL
     - script với người dùng giả (đã dọn): phân loại G1–G4, chống trùng, tắt kênh, ẩn khỏi hộp thông báo, phân trang, đọc / đọc hết, người khác không xóa được, giờ sai bị từ chối;
     - API trả 401 và trang chuyển về đăng nhập khi chưa đăng nhập;
     - tsc sạch. **Chưa kiểm tra giao diện trên trình duyệt.**
-- [ ] **N2 Phát hiện thay đổi**:
-  - so sánh lịch thi và TKB (mục 4.3);
-  - tách các loại G1–G6 từ phần so sánh điểm đã có;
-  - kiểm thử bằng dữ liệu đã lưu (chỉ đọc).
-- [ ] **N3 Đồng bộ ngầm và bộ nhắc**: bộ lập lịch có khóa, nhịp theo mùa, lùi thời gian thử lại, `JobRun`, các nhắc E4 / E5 / T4–T6.
-- [ ] **N4 Kênh Telegram**:
-  - deep link liên kết, `/start`, `/stop`;
-  - polling (mặc định) / webhook;
-  - hàng đợi gửi có giới hạn tốc độ và thử lại, xử lý 403 / 429;
-  - mẫu tin HTML từng loại, nút "Đã xem" / "Tắt loại này", các lệnh `/today` `/week` `/exams` `/grades`.
-- [ ] **N5 Tùy chọn**: trang cài đặt thông báo, giờ yên lặng, tóm tắt buổi sáng / tuần, ẩn số điểm, gửi không chuông, gửi thử.
+- [x] **N2 Phát hiện thay đổi** (xong 25/12/2026), trong `src/lib/notifications/`:
+  - `exam-events.ts` (E1, E2, E3, E6), `timetable-events.ts` (T1, T2, T3), `term-events.ts` (G5, G6): hàm thuần. `sync-notices.ts` nối với đồng bộ, không bao giờ ném lỗi ra ngoài.
+  - Ghép hàng theo id trước, rồi theo khóa tự nhiên, vì myBK có thể cấp id mới cho cùng một buổi (`pair-rows.ts`).
+  - E3 và "bỏ môn" chỉ báo khi hàng bị xóa thật khỏi CSDL (vắng ít nhất 3 lần đồng bộ và 24 giờ), nên báo chậm khoảng một ngày. Đổi lại, myBK trả thiếu dữ liệu không gây báo nhầm.
+  - Không báo ca thi đã qua, tuần học đã qua, học kỳ đã xong.
+  - **Mốc so sánh** (`notice-state.ts`, lưu trong `MyBkCache`): lần đầu, lần đầu sau khi kết nối lại và khi xem học kỳ cũ thì chỉ lấy mốc. Bản cập nhật này cũng cần một lần đồng bộ để lấy mốc.
+  - **G5** căn cứ môn có tín chỉ trong TKB đã lưu của học kỳ, vì bảng điểm myBK chỉ có môn đã nhập điểm. Học kỳ không có TKB lưu lại thì không báo G5.
+  - **G6** dùng đúng điểm TBTL mà trang Kết quả học tập hiển thị. Nếu chỉ có số chính thức một chữ số thập phân nằm sát ranh giới thì chưa báo, chờ đến khi chắc bậc.
+  - Sự kiện cùng loại trong một lần đồng bộ gộp thành một tin (`merge.ts`), áp dụng cả cho G1–G4.
+- [x] **N3 Đồng bộ ngầm và bộ nhắc** (xong 25/12/2026), trong `src/lib/jobs/`:
+  - `lease.ts` (khóa một tiến trình, dùng chung với bộ chạy Telegram), `scheduler.ts`, `cadence.ts` (nhịp theo mùa), `sync.ts`, `remind.ts`; thêm bảng `JobRun` (giữ 30 ngày, chỉ lưu mã lỗi).
+  - Đồng bộ ngầm chỉ chạy cho tài khoản bật "Đồng bộ nền", tuần tự từng người, bỏ qua loại mà người dùng tắt hết thông báo, và tính cả lần người dùng tự mở trang. TKB lấy thêm học kỳ kế tiếp để báo T1 sớm.
+  - Lỗi: lùi 15, 30, 60 phút… tối đa 6 giờ; các việc khác của người đó nghỉ 10 phút. Có S1 và S4.
+  - Nhắc E4 / E5 / T4 / T5 / T6 chạy đầu mỗi phút từ dữ liệu đã lưu, cho cả tài khoản không bật "Đồng bộ nền". Máy chủ tắt ít phút vẫn nhắc bù; tin đã qua giờ sự kiện thì không gửi.
+  - Giờ yên lặng: tin mức C về sự kiện trong 12 giờ tới vẫn gửi.
+  - Đặt `BACKGROUND_JOBS=off` để tắt ở một máy.
+- [x] **N4 Kênh Telegram** (xong 25/12/2026):
+  - [x] **Đợt 1: liên kết và gửi tin**
+    - **DB** (chỉ thêm bảng): `TelegramLink`, `TelegramLinkCode`, `WorkerLease`.
+    - `src/lib/telegram/`: `api.ts` (gọi Bot API), `link.ts` (mã liên kết, liên kết / ngắt / bị chặn), `message.ts` (mẫu tin, giờ yên lặng), `sender.ts` (hàng đợi, thử lại, 429 / 403), `bot.ts` (`/start`, `/stop`), `worker.ts` (bộ chạy nền, khởi động từ `src/instrumentation.ts`).
+    - Khóa một tiến trình dùng bảng `WorkerLease` (thuê 30 giây, gia hạn mỗi 10 giây) thay cho `pg_try_advisory_lock`: khóa advisory gắn với một kết nối, không hợp với pool của Prisma. Sau khi server tắt đột ngột, tiến trình mới chờ tối đa khoảng 40 giây mới nhận việc.
+    - Đã áp dụng giờ yên lặng, ẩn số điểm, gửi không chuông. Ngoại lệ cho tin mức C sát giờ đã làm ở N3.
+    - Tin chỉ chọn kênh Telegram mà chưa liên kết hoặc gửi hỏng thì hiện lại trong hộp thông báo.
+    - Giao diện: thẻ Telegram ở Cài đặt › Thông báo (kết nối, gửi thử, ngắt) và ở trang Kết nối.
+  - [x] **Đợt 2** (25/12/2026):
+    - Nút "Đã xem" và "Tắt loại này" (bấm xong đổi thành "Bật lại loại này"). Chỉ tác động thông báo của người đang liên kết với chat. Tắt loại nào thì tin cùng loại đang chờ gửi cũng bị bỏ và hiện trong app.
+    - Lệnh `/today` `/week` `/exams` `/grades` `/settings` (`telegram/replies.ts`): chỉ đọc dữ liệu đã lưu; `/grades` tôn trọng "Ẩn số điểm".
+    - Webhook `POST /api/telegram/webhook`: cần `APP_PUBLIC_URL` https và `TELEGRAM_WEBHOOK_SECRET` 16–256 ký tự; ngoài chế độ webhook trả 404. Bộ chạy nền tự `setWebhook`; quay về polling thì tự `deleteWebhook`.
+    - Mã QR vẽ ngay trên trình duyệt (thư viện `uqr`), ẩn ở màn hình hẹp.
+    - Đã thử với bot giả ở cả hai chế độ; chưa thử nút, lệnh và webhook với Telegram thật.
+- [x] **N5 Tùy chọn** (xong 25/12/2026): trang cài đặt thông báo, giờ yên lặng, tóm tắt buổi sáng / tuần, ẩn số điểm, gửi không chuông, gửi thử. Phần lớn làm trong N1, N3, N4; đợt cuối thêm:
+  - Công tắc tắt hẳn giờ yên lặng (lưu là giờ bắt đầu = kết thúc). Báo trước khi giờ tóm tắt buổi sáng nằm trong giờ yên lặng. Logic dùng chung ở `notifications/quiet.ts`.
+  - Đổi giờ yên lặng thì tin đang hoãn được xét lại ngay; tắt một loại trên Telegram ở trang cài đặt thì tin đang chờ của loại đó cũng bị bỏ.
+  - Trang cài đặt chỉ gửi phần thay đổi và tự cập nhật khi quay lại tab, nên không ghi đè lựa chọn vừa đổi bằng nút trong bot. Ô giờ chỉ lưu khi gõ xong.
+  - Đã kiểm tra trên trình duyệt (sáng / tối, 1280 và 375 px) với người dùng giả.
 - [ ] **N6 Hoàn thiện**: kiểm thử đầu cuối, xử lý khi bot bị chặn / Telegram lỗi, cập nhật PLAN.md.
 
 ## 9. Kiểm tra

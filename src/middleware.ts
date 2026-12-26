@@ -13,7 +13,8 @@ import {
  * - Phiên còn dưới 7 ngày: tự gia hạn thêm 30 ngày.
  * Route handler và layout vẫn kiểm tra lại (người dùng còn tồn tại trong database hay không).
  */
-const PUBLIC_PATHS = ["/login"];
+// Webhook của Telegram không có phiên đăng nhập: route tự kiểm tra mã bí mật
+const PUBLIC_PATHS = ["/login", "/api/telegram/webhook"];
 const PUBLIC_PREFIXES = ["/api/auth/"];
 
 function isPublic(pathname: string): boolean {

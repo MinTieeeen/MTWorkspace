@@ -3,7 +3,10 @@
 
 import { prisma } from "./prisma";
 
-export type MyBkCacheKind = "TRANSCRIPT" | "TIMETABLE" | "EXAMS" | "CURRICULUM";
+export type MyBkCacheKind =
+  | "TRANSCRIPT" | "TIMETABLE" | "EXAMS" | "CURRICULUM"
+  // Mốc so sánh của thông báo (notifications/notice-state.ts)
+  | "NOTICE_EXAMS" | "NOTICE_TIMETABLE" | "NOTICE_GRADES";
 
 export async function readMyBkCache<T>(
   studentId: string | null | undefined,
@@ -37,6 +40,24 @@ export async function writeMyBkCache(
     });
   } catch {
     // bỏ qua: chỉ là dữ liệu phụ
+  }
+}
+
+const globalForSync = globalThis as unknown as { myBkQueues?: Map<string, Promise<unknown>> };
+
+/**
+ * Chạy lần lượt các việc so sánh + ghi cùng `key`. Mở trang đúng lúc đồng bộ ngầm chạy thì lần sau phải
+ * so với dữ liệu lần trước đã ghi xong, nếu không sẽ báo trùng một thay đổi.
+ * Để ở globalThis vì trang và việc nền có thể nằm ở hai gói mã khác nhau của Next.js.
+ */
+export async function inTurn<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const queues = (globalForSync.myBkQueues ??= new Map());
+  const mine = (queues.get(key) ?? Promise.resolve()).then(run, run);
+  queues.set(key, mine);
+  try {
+    return await mine;
+  } finally {
+    if (queues.get(key) === mine) queues.delete(key);
   }
 }
 

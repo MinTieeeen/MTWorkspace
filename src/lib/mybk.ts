@@ -1,5 +1,7 @@
 import crypto from "crypto";
-import { notifyMany, type NotifyInput } from "./notifications/notify";
+import type { NotifyInput } from "./notifications/notify";
+import { clearNoticeState } from "./notifications/notice-state";
+import { noticeGrades } from "./notifications/sync-notices";
 import { gradeEvents } from "./notifications/grade-events";
 import type { MyBkAccount } from "@prisma/client";
 import { prisma } from "./prisma";
@@ -44,7 +46,11 @@ const TOKEN_EXPIRY_BUFFER_MS = 5 * 60 * 1000;
  * Khóa theo người dùng: các lần đồng bộ bảng điểm chạy song song của cùng một người dùng
  * dùng chung một promise (tránh gọi myBK dồn dập gây HTTP 429).
  */
-const activeSyncByUser = new Map<string, Promise<MyBkTranscriptPayload>>();
+const globalForMyBk = globalThis as unknown as {
+  myBkTranscriptSync?: Map<string, Promise<MyBkTranscriptPayload>>;
+};
+// globalThis: trang và việc nền có thể nằm ở hai gói mã khác nhau của Next.js
+const activeSyncByUser = (globalForMyBk.myBkTranscriptSync ??= new Map());
 
 export interface RawMyBkComponentScore {
   ma: string;
@@ -646,9 +652,10 @@ export async function withMyBkJwt<T>(
 }
 
 /**
- * Resolves internal numeric sinhVienId (e.g. 211441) from DB, cache, or v1/student/get-student-info
+ * Mã sinh viên nội bộ của myBK (khác MSSV): từ CSDL, bản sao đã lưu, hoặc API get-student-info.
+ * Không tìm được thì ném lỗi, tuyệt đối không dùng mã thay thế: sẽ thành hỏi dữ liệu của sinh viên khác.
  */
-async function resolveNumericSinhVienId(
+export async function resolveNumericSinhVienId(
   cleanToken: string,
   studentId: string
 ): Promise<number> {
@@ -664,43 +671,58 @@ async function resolveNumericSinhVienId(
     return cached.semesters[0].sinhVienId;
   }
 
-  try {
-    const res = await fetch(MYBK_V1_STUDENT_INFO_API, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        "accept-language": "vi",
-        authorization: cleanToken,
-        "content-type": "application/json",
-        traceparent: generateTraceparent(),
-        Referer:
-          "https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap",
-      },
-      cache: "no-store",
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const id = Number(json?.data?.id || json?.data?.sinhVienId);
-      if (id > 0) return id;
-    }
-  } catch {
-    // ignore
-  }
+  const res = await fetch(MYBK_V1_STUDENT_INFO_API, {
+    method: "GET",
+    headers: {
+      accept: "application/json",
+      "accept-language": "vi",
+      authorization: cleanToken,
+      "content-type": "application/json",
+      traceparent: generateTraceparent(),
+      Referer:
+        "https://mybk.hcmut.edu.vn/app/he-thong-quan-ly/sinh-vien/ket-qua-hoc-tap",
+    },
+    cache: "no-store",
+  });
+  // Mã 401/403 trong thông điệp giúp withMyBkJwt biết cần đăng nhập lại
+  if (!res.ok) throw new Error(`STUDENT_INFO_API_REJECTED:${res.status}`);
+  const json = await res.json().catch(() => null);
+  const id = Number(json?.data?.id || json?.data?.sinhVienId);
+  if (!(id > 0)) throw new Error("STUDENT_INFO_API_REJECTED:EMPTY_DATA");
+  return id;
+}
 
-  return 211441;
+/**
+ * Các học kỳ cần hỏi điểm thành phần. Bảng điểm chính thức chỉ có học kỳ đã có điểm tổng kết, nên phải cộng thêm:
+ * - học kỳ hiện tại theo myBK và học kỳ ngay trước nó (vừa sang kỳ mới thì kỳ trước vẫn đang nhập điểm);
+ * - các học kỳ có thời khóa biểu đã lưu (kể cả khi API danh sách học kỳ lỗi).
+ */
+export function detailSemesters(
+  transcriptCodes: number[],
+  options: { code?: number | string; isCurrent?: boolean }[],
+  timetableCodes: string[]
+): number[] {
+  const current = Number(options.find((s) => s.isCurrent)?.code) || null;
+  const previous = current
+    ? options.map((s) => Number(s.code)).filter((c) => c < current).sort((a, b) => b - a)[0]
+    : undefined;
+  const attended = timetableCodes.map(Number).filter((c) => !current || c <= current);
+  const codes = [...transcriptCodes, ...attended, current ?? 0, previous ?? 0];
+  return [...new Set(codes)].filter((c) => c >= 20200 && c < 90000);
 }
 
 /**
  * Fetches full academic transcript using the official v1 APIs:
- * 1. GET /api/v1/student/semester-year-grade?studentId=211441&semesterYear=-1&null
- * 2. GET /api/v1/student/subject-grade?studentId=211441&semesterYear=-1&null
- * 3. GET /api/v1/student/subject-grade/detail?studentId=211441&semesterYear=<code>&null
+ * 1. GET /api/v1/student/semester-year-grade?studentId=<sinhVienId>&semesterYear=-1&null
+ * 2. GET /api/v1/student/subject-grade?studentId=<sinhVienId>&semesterYear=-1&null
+ * 3. GET /api/v1/student/subject-grade/detail?studentId=<sinhVienId>&semesterYear=<code>&null
  * Plus VIEWONLINE student overview (for class code MT23KHM5) & otherCourses (certificates).
  */
 export async function fetchMyBkAcademicTranscript(
   jwtToken: string,
   studentId: string
 ): Promise<{
+  sinhVienId: number;
   studentInfo: MyBkStudentOverview | null;
   semesters: RawMyBkSemester[];
   courses: RawMyBkCourse[];
@@ -848,17 +870,16 @@ export async function fetchMyBkAcademicTranscript(
     });
   }
 
-  // Collect all numeric semester codes (excluding 99991) + current semester to fetch subject-grade/detail
-  const detailSemesterCodes = new Set<number>();
-  for (const s of rawV1Semesters) {
-    const codeNum = Number(s.semesterYear?.code || 0);
-    if (codeNum >= 20200 && codeNum < 90000) {
-      detailSemesterCodes.add(codeNum);
-    }
-  }
-  if (currentSemObj?.code) {
-    detailSemesterCodes.add(Number(currentSemObj.code));
-  }
+  const attended = await prisma.academicTimetableItem.findMany({
+    where: { studentId },
+    distinct: ["semesterYearCode"],
+    select: { semesterYearCode: true },
+  });
+  const detailSemesterCodes = detailSemesters(
+    rawV1Semesters.map((s) => Number(s.semesterYear?.code || 0)),
+    Array.isArray(semShortJson?.data) ? semShortJson.data : [],
+    attended.map((r) => r.semesterYearCode)
+  );
 
   const detailItemsByKey = new Map<string, V1SubjectGradeDetailItem>();
   const allDetailRecords: V1SubjectGradeDetailItem[] = [];
@@ -867,7 +888,7 @@ export async function fetchMyBkAcademicTranscript(
   // null = lỗi khi lấy (khác với [] = học kỳ không có điểm thành phần)
   const failedDetailSemesters = new Set<string>();
   const detailResults = await Promise.all(
-    Array.from(detailSemesterCodes).map(async (semCode) => {
+    detailSemesterCodes.map(async (semCode) => {
       const fail = () => {
         failedDetailSemesters.add(normalizeSemesterCode(semCode));
         return [] as V1SubjectGradeDetailItem[];
@@ -1047,7 +1068,7 @@ export async function fetchMyBkAcademicTranscript(
     ? otherJson.data
     : [];
 
-  return { studentInfo, semesters, courses, otherCourses, failedDetailSemesters };
+  return { sinhVienId, studentInfo, semesters, courses, otherCourses, failedDetailSemesters };
 }
 
 /** Bản sao bảng điểm đầy đủ (có cả trường chưa lưu thành cột) theo từng MSSV */
@@ -1103,7 +1124,7 @@ export async function saveAndSyncMyBkTranscript(options: {
 }): Promise<MyBkTranscriptPayload> {
   const { userId, studentId, jwtToken, ssoUsername, rawPassword, storePassword, tokenRefreshed } =
     options;
-  const { studentInfo, semesters, courses, otherCourses, failedDetailSemesters } =
+  const { sinhVienId, studentInfo, semesters, courses, otherCourses, failedDetailSemesters } =
     await fetchMyBkAcademicTranscript(jwtToken, studentId);
 
   // Đã có bảng điểm trong CSDL mà myBK trả về không có môn nào: coi là myBK lỗi,
@@ -1116,8 +1137,6 @@ export async function saveAndSyncMyBkTranscript(options: {
   const existingCache = await readLocalCache(studentId);
   const nowIso = new Date().toISOString();
   const decoded = decodeMyBkJwt(jwtToken);
-  const sinhVienId =
-    semesters[0]?.sinhVienId ?? courses[0]?.sinhVienId ?? 211441;
   const resolvedStudentInfo: MyBkStudentOverview | null = studentInfo
     ? {
         ...studentInfo,
@@ -1128,8 +1147,12 @@ export async function saveAndSyncMyBkTranscript(options: {
     ssoUsername || existingCache?.ssoUsername || null;
 
   const detectedChanges: SyncChangeNotification[] = [];
-  // Thông báo điểm (G1–G4) cho hộp thông báo; tạo sau khi lưu xong
+  // Thông báo điểm (G1) cho hộp thông báo; tạo sau khi lưu xong
   const gradeNotices: NotifyInput[] = [];
+  // Tài khoản vừa được gắn (lại) vào người dùng: lần đồng bộ này chỉ lấy mốc, không thông báo
+  const owner = await prisma.myBkAccount.findUnique({ where: { studentId }, select: { userId: true } });
+  const justAttached = owner?.userId !== userId;
+  if (justAttached) await clearNoticeState(studentId);
 
   // Lỗi ghi CSDL được ném ra ngoài: API trả dữ liệu đã lưu kèm cảnh báo thay vì dữ liệu myBK chưa lưu
   // storePassword: true = lưu mật khẩu vừa nhập; false = xóa mật khẩu đã lưu; undefined = giữ nguyên
@@ -1251,20 +1274,12 @@ export async function saveAndSyncMyBkTranscript(options: {
       if (!isInitialImport) {
         gradeNotices.push(
           ...gradeEvents(
-            oldCourse
-              ? {
-                  maHocKy: oldCourse.maHocKy,
-                  maMonHoc: oldCourse.maMonHoc,
-                  tenMonHoc: oldCourse.tenMonHoc,
-                  diemSo: oldCourse.diemSo,
-                  diemChu: oldCourse.diemChu,
-                  componentScoresJson: oldCourse.componentScoresJson ?? null,
-                }
-              : null,
+            oldCourse ?? null,
             {
               maHocKy: String(c.maHocKy),
               maMonHoc: c.maMonHoc,
               tenMonHoc: c.tenMonHoc,
+              soTinChi: Number(c.soTinChi || 0),
               diemSo: c.diemSo,
               diemChu: c.diemChu,
               componentScoresJson: newCompJson,
@@ -1386,8 +1401,8 @@ export async function saveAndSyncMyBkTranscript(options: {
     );
   }
 
-  // 6. Thông báo điểm mới / đổi điểm (hộp thông báo; không chặn đồng bộ khi lỗi)
-  if (gradeNotices.length > 0) await notifyMany(userId, gradeNotices);
+  // 6. Thông báo điểm tổng kết môn, điểm học kỳ (hộp thông báo; không chặn đồng bộ khi lỗi)
+  await noticeGrades(userId, studentId, justAttached ? [] : gradeNotices);
 
   // Màn hình luôn đọc từ CSDL (không trả thẳng dữ liệu vừa lấy từ myBK)
   const stored = await getStoredMyBkTranscript(userId);
@@ -1512,7 +1527,7 @@ export async function getStoredMyBkTranscript(
         semesters: account.semesters.map((s) => {
           const cs = cachedSemMap.get(s.maNamHocHocKy);
           return {
-            sinhVienId: account.sinhVienId || 211441,
+            sinhVienId: account.sinhVienId ?? 0,
             namHocHocKyId: s.namHocHocKyId,
             maNamHocHocKy: s.maNamHocHocKy,
             namHocHocKyTen: s.namHocHocKyTen,
@@ -1532,7 +1547,7 @@ export async function getStoredMyBkTranscript(
             `${c.maHocKy}_${c.maMonHoc.toUpperCase()}`
           );
           return {
-            sinhVienId: account.sinhVienId || 211441,
+            sinhVienId: account.sinhVienId ?? 0,
             namHocHocKyId: c.namHocHocKyId,
             maHocKy: c.maHocKy,
             monHocId: c.monHocId,

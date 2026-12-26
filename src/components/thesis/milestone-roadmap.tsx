@@ -104,7 +104,7 @@ export function MilestoneRoadmap({
     <Card>
       <CardHeader
         icon={<Flag />}
-        title="Lộ trình đồ án"
+        title="Lộ trình"
         action={
           total > 0 && (
             <Badge tone={doneCount === total ? "success" : "primary"}>

@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma } from "./prisma";
 import {
   getMyBkAccountForUser,
+  inTurn,
   isSuspiciousShrink,
   isUnchanged,
   planMissingDeletes,
@@ -9,7 +10,10 @@ import {
   writeMyBkCache,
   type MissingTracker,
 } from "./mybk-cache";
-import { SWR_STALE_THRESHOLD_MS, withMyBkJwt } from "./mybk";
+import { SWR_STALE_THRESHOLD_MS, resolveNumericSinhVienId, withMyBkJwt } from "./mybk";
+import { parseActiveWeeks } from "./mybk-weeks";
+import { noticeTimetable, type SyncDiff } from "./notifications/sync-notices";
+import type { ClassRow } from "./notifications/class-sessions";
 
 const MYBK_SEMESTER_SHORT_API =
   "https://mybk.hcmut.edu.vn/api/v1/semester-year/short?null";
@@ -122,33 +126,7 @@ export interface TimetableCacheFile {
   missingBySemester?: Record<string, MissingTracker>;
 }
 
-/**
- * Parses Bách Khoa's weekSeriesDisplay (e.g. "35|--|37|38|39|40|41|--|43|...")
- * into an array of active calendar week numbers (e.g. [35, 37, 38, 39, 40, 41, 43, ...]).
- */
-export function parseActiveWeeks(
-  weekSeriesDisplay: string,
-  weeksCalendarBegin = 35
-): number[] {
-  if (!weekSeriesDisplay) return [];
-  const tokens = weekSeriesDisplay
-    .split("|")
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-
-  const active: number[] = [];
-  tokens.forEach((token, idx) => {
-    if (token !== "--") {
-      const parsed = Number(token);
-      if (!Number.isNaN(parsed) && parsed > 0) {
-        active.push(parsed);
-      } else {
-        active.push(weeksCalendarBegin + idx);
-      }
-    }
-  });
-  return active;
-}
+export { parseActiveWeeks };
 
 /**
  * Deduplicates raw schedule items returned by myBK API.
@@ -334,7 +312,7 @@ async function saveTimetableSemesters(
   await writeTimetableCache(studentId, {
     connected: true,
     studentId,
-    sinhVienId: cached?.sinhVienId || 211441,
+    sinhVienId: cached?.sinhVienId ?? 0,
     lastSyncedAt: cached?.lastSyncedAt || new Date().toISOString(),
     schedulesBySemester: cached?.schedulesBySemester || {},
     courseNotes: cached?.courseNotes,
@@ -460,7 +438,7 @@ export async function upsertTimetableItemsToPostgres(
   semesterYear: string,
   rawItems: RawMyBkScheduleItem[],
   semesters?: RawMyBkSemesterOption[]
-): Promise<NormalizedTimetableItem[]> {
+): Promise<SyncDiff<ClassRow>> {
   const cached = await readTimetableCache(studentId);
   const notesMap = new Map<string, string>(
     Object.entries(cached?.courseNotes || {})
@@ -526,7 +504,7 @@ export async function upsertTimetableItemsToPostgres(
   const nextCache: TimetableCacheFile = {
     connected: true,
     studentId,
-    sinhVienId: cached?.sinhVienId || 211441,
+    sinhVienId: cached?.sinhVienId ?? 0,
     currentSemesterCode:
       semesters?.find((s) => s.isCurrent)?.code.toString() ||
       cached?.currentSemesterCode ||
@@ -548,7 +526,11 @@ export async function upsertTimetableItemsToPostgres(
   };
   await writeTimetableCache(studentId, nextCache);
 
-  return normalized;
+  return {
+    before: deduplicateScheduleItems(existingRows),
+    after: normalized,
+    deleted: existingRows.filter((r) => deleted.has(String(r.scheduleId))),
+  };
 }
 
 export async function getStoredTimetable(userId: string, semesterYear?: string): Promise<{
@@ -690,19 +672,28 @@ export async function revalidateTimetableFromMyBk(
     return getStoredTimetable(userId, semesterYear);
   }
 
-  const sinhVienId = account.sinhVienId || 211441;
   await withMyBkJwt(account, async (jwtToken) => {
+    const sinhVienId =
+      account.sinhVienId ||
+      (await resolveNumericSinhVienId(jwtToken.replace(/^Bearer\s+/i, "").trim(), account.studentId));
     const { semesters, items } = await fetchMyBkTimetableFromApi({
       jwtToken,
       sinhVienId,
       semesterYear,
     });
     if (items.length > 0) {
-      await upsertTimetableItemsToPostgres(account.studentId, semesterYear, items, semesters);
+      await inTurn(`timetable:${account.studentId}`, async () => {
+        const diff = await upsertTimetableItemsToPostgres(account.studentId, semesterYear, items, semesters);
+        await noticeTimetable(userId, account.studentId, semesterYear, diff);
+      });
     } else {
       // myBK trả rỗng (lỗi hoặc học kỳ chưa có lịch): không đụng tới dữ liệu đã lưu,
       // chỉ cập nhật danh sách học kỳ nếu có.
       await saveTimetableSemesters(account.studentId, semesters);
+      // myBK phản hồi bình thường mà học kỳ chưa có lịch: lấy mốc, để lần có lịch sau này được báo
+      if (semesters.length > 0) {
+        await noticeTimetable(userId, account.studentId, semesterYear, { before: [], after: [], deleted: [] });
+      }
     }
   });
 
